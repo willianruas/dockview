@@ -1,22 +1,51 @@
 # DockView
 
-Sidebar nativa ultra-leve para **Windows 11** (compatível com Windows 10 21H2+) escrita em **Rust + Win32 + DWM**. Reserva uma barra lateral fixa no monitor (sem sobrepor janelas maximizadas) e exibe miniaturas **ao vivo** das janelas que você escolher usando a **DWM Thumbnail API**.
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Rust-Win32%20%2B%20DWM-CE422B?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/Tamanho-~260%20KB-3B82F6?style=for-the-badge" alt="Tamanho ~260 KB" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-22C55E?style=for-the-badge" alt="MIT License" /></a>
+</p>
 
-> Sem Electron, sem WebView2, sem telemetria e sem conexões de rede. Binário único em release com cerca de **260 KB**.
+<p align="center">
+  <strong>Sidebar nativa ultra-leve para Windows 11 que reserva uma barra lateral fixa (sem sobrepor janelas maximizadas) e exibe miniaturas ao vivo via DWM Thumbnail API.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20BAIXAR%20DOCKVIEW%20v0.1.0-PACOTE%20COMPLETO%20(.ZIP)-3B82F6?style=for-the-badge" alt="Baixar DockView v0.1.0 ZIP" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/willianruas/dockview/releases/latest/download/dockview.exe">
+    <img src="https://img.shields.io/badge/EXECUT%C3%81VEL%20DIRETO-.EXE-18181B?style=for-the-badge" alt="Baixar dockview.exe" />
+  </a>
+</p>
+
+<p align="center">
+  <sub>Sem Electron · Sem WebView2 · Sem instalador · Sem telemetria · Sem conexões de rede</sub>
+</p>
+
+---
 
 ## Download Rápido (sem precisar usar Git)
 
-1. **[Baixar `DockView-v0.1.0-windows-x64.zip` (pacote completo)](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip)** — inclui `dockview.exe`, `README.md` e `LICENSE`.
-2. *(Opcional)* **[Baixar somente `dockview.exe`](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe)** — executável portátil direto.
-3. Veja todas as versões na página de **[Releases](https://github.com/willianruas/dockview/releases/latest)**.
+| Opção | Arquivo | Ideal para |
+| :--- | :--- | :--- |
+| **Recomendada** | [**`DockView-v0.1.0-windows-x64.zip`**](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip) | Pacote completo (`dockview.exe`, `README.md` e `LICENSE`). |
+| **Direta** | [**`dockview.exe`**](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe) | Executável único portátil (~260 KB). |
+| **Histórico** | [**Todas as Releases**](https://github.com/willianruas/dockview/releases/latest) | Consultar notas de versão e downloads anteriores. |
 
-### Como usar
-1. Se baixou o `.zip`, clique com o botão direito nele e escolha **Extrair tudo...**.
-2. Dê um duplo clique em **`dockview.exe`** (não precisa instalar nada).
-3. Clique em **`+ Adicionar janela`** no meio da barra para escolher as janelas que deseja monitorar ao vivo.
-4. Para fechar, clique no **`×`** no canto superior direito ou use o ícone do DockView perto do relógio do Windows (**Sair**).
+### Como usar em 3 passos
 
-> **Dica:** se o Windows exibir o aviso azul *SmartScreen* na primeira execução, clique em **Mais informações → Executar assim mesmo** (isso acontece apenas porque o app ainda não possui certificado digital pago).
+1. **Baixe** o arquivo `.zip` acima, clique com o botão direito e escolha **Extrair tudo...** (ou baixe direto o `dockview.exe`).
+2. **Abra** com um duplo clique em **`dockview.exe`** — não precisa instalar nada.
+3. **Adicione janelas** clicando no botão **`+ Adicionar janela`** no meio da barra.
+   - Clique em qualquer miniatura para restaurar e focar a janela.
+   - Arraste a borda interna para redimensionar.
+   - Clique no **`×`** no canto superior direito (ou pelo ícone perto do relógio → **Sair**) para fechar.
+
+> [!TIP]
+> Se o Windows exibir o aviso azul **SmartScreen** na primeira execução, clique em **Mais informações → Executar assim mesmo**. Isso ocorre apenas porque o binário ainda não possui certificado digital pago.
 
 ## Recursos
 
