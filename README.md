@@ -4,6 +4,20 @@ Sidebar nativa ultra-leve para **Windows 11** (compatível com Windows 10 21H2+)
 
 > Sem Electron, sem WebView2, sem telemetria e sem conexões de rede. Binário único em release com cerca de **260 KB**.
 
+## Download Rápido (sem precisar usar Git)
+
+1. **[Baixar `DockView-v0.1.0-windows-x64.zip` (pacote completo)](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip)** — inclui `dockview.exe`, `README.md` e `LICENSE`.
+2. *(Opcional)* **[Baixar somente `dockview.exe`](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe)** — executável portátil direto.
+3. Veja todas as versões na página de **[Releases](https://github.com/willianruas/dockview/releases/latest)**.
+
+### Como usar
+1. Se baixou o `.zip`, clique com o botão direito nele e escolha **Extrair tudo...**.
+2. Dê um duplo clique em **`dockview.exe`** (não precisa instalar nada).
+3. Clique em **`+ Adicionar janela`** no meio da barra para escolher as janelas que deseja monitorar ao vivo.
+4. Para fechar, clique no **`×`** no canto superior direito ou use o ícone do DockView perto do relógio do Windows (**Sair**).
+
+> **Dica:** se o Windows exibir o aviso azul *SmartScreen* na primeira execução, clique em **Mais informações → Executar assim mesmo** (isso acontece apenas porque o app ainda não possui certificado digital pago).
+
 ## Recursos
 
 - **Reserva real de espaço (AppBar):** usa `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`, `ABM_REMOVE`) para que janelas maximizadas respeitem automaticamente o limite da sidebar.
