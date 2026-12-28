@@ -43,6 +43,13 @@ pub struct Strings {
     pub slot_remove: &'static str,
     pub slot_close_source: &'static str,
     pub file_filter: &'static str,
+    pub check_updates_now: &'static str,
+    pub auto_check_updates: &'static str,
+    pub update_title: &'static str,
+    pub update_up_to_date_prefix: &'static str,
+    pub update_check_failed: &'static str,
+    pub update_available_fmt: &'static str,
+    pub update_install_failed: &'static str,
 }
 
 static PT: Strings = Strings {
@@ -86,6 +93,13 @@ static PT: Strings = Strings {
     slot_remove: "Remover miniatura",
     slot_close_source: "Fechar janela",
     file_filter: "Aplicativos (*.exe;*.lnk)\0*.exe;*.lnk\0Todos os arquivos (*.*)\0*.*\0\0",
+    check_updates_now: "Buscar atualizações agora",
+    auto_check_updates: "Buscar atualizações automaticamente",
+    update_title: "Atualização do DockView",
+    update_up_to_date_prefix: "Você já está na versão mais recente",
+    update_check_failed: "Não foi possível verificar atualizações agora. Verifique sua conexão com a internet.",
+    update_available_fmt: "Nova versão disponível: {latest} (atual: v{current}).\n\nDeseja baixar e atualizar automaticamente agora?",
+    update_install_failed: "Não foi possível substituir o executável automaticamente. Abrindo a página da Release no navegador.",
 };
 
 static EN: Strings = Strings {
@@ -129,6 +143,13 @@ static EN: Strings = Strings {
     slot_remove: "Remove thumbnail",
     slot_close_source: "Close window",
     file_filter: "Applications (*.exe;*.lnk)\0*.exe;*.lnk\0All files (*.*)\0*.*\0\0",
+    check_updates_now: "Check for updates now",
+    auto_check_updates: "Check for updates automatically",
+    update_title: "DockView Update",
+    update_up_to_date_prefix: "You are already on the latest version",
+    update_check_failed: "Could not check for updates right now. Please check your internet connection.",
+    update_available_fmt: "A new version is available: {latest} (current: v{current}).\n\nDownload and update automatically now?",
+    update_install_failed: "Could not replace the executable automatically. Opening the Release page in your browser.",
 };
 
 pub const fn tr(lang: Language) -> &'static Strings {

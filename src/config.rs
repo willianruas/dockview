@@ -63,6 +63,8 @@ pub struct DockConfig {
     pub min_thumb_logical_h: i32,
     #[serde(default = "default_true")]
     pub show_window_titles: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub language: Language,
     #[serde(default)]
@@ -81,6 +83,7 @@ impl Default for DockConfig {
             opacity_percent: DEFAULT_OPACITY_PERCENT,
             min_thumb_logical_h: DEFAULT_MIN_THUMB_LOGICAL_H,
             show_window_titles: true,
+            auto_check_updates: true,
             language: Language::Pt,
             pinned_apps: Vec::new(),
         }
@@ -211,6 +214,7 @@ mod tests {
             opacity_percent: 92,
             min_thumb_logical_h: 130,
             show_window_titles: false,
+            auto_check_updates: false,
             language: Language::En,
             pinned_apps: vec![PinnedApp {
                 name: "Notepad".to_string(),
@@ -269,6 +273,7 @@ mod tests {
         assert_eq!(cfg.opacity_percent, 100);
         assert_eq!(cfg.min_thumb_logical_h, 90);
         assert!(cfg.show_window_titles);
+        assert!(cfg.auto_check_updates);
         assert_eq!(cfg.language, Language::Pt);
         assert!(cfg.pinned_apps.is_empty());
 

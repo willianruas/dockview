@@ -26,19 +26,19 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetCursorPos, GetMessageW,
-    GetParent, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, LoadImageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    GetParent, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, LoadImageW, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, DI_NORMAL,
-    GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEWE,
-    IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LWA_ALPHA, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_CENTERALIGN,
-    TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_APP, WM_CAPTURECHANGED,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEWE, IDYES,
+    IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LWA_ALPHA, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+    MB_YESNO, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
+    TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN,
+    WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSEXW,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::appbar::{AppBarGuard, WM_APPBAR_CALLBACK};
@@ -50,6 +50,7 @@ use crate::dwm::{self, DwmThumbnail};
 use crate::i18n::{tr, Strings};
 use crate::layout::{compute_layout, LayoutInput, SlotRect};
 use crate::registry;
+use crate::updater::{self, UpdateCheckResult, CURRENT_VERSION};
 use crate::window_enum::{
     close_window, enum_monitors, extract_file_icon, find_monitor_or_primary, focus_window,
     foreground_window_raw, get_window_icon, get_window_title, is_window_alive, is_window_minimized,
@@ -58,6 +59,8 @@ use crate::window_enum::{
 };
 
 const WM_TRAYICON: u32 = WM_APP + 101;
+const WM_UPDATE_CHECK_DONE: u32 = WM_APP + 102;
+const WM_UPDATE_DOWNLOAD_DONE: u32 = WM_APP + 103;
 const TRAY_ICON_ID: u32 = 1;
 const TIMER_SYNC_ID: usize = 1;
 const SYNC_INTERVAL_NORMAL_MS: u32 = 500;
@@ -90,6 +93,8 @@ const IDM_LANG_PT: usize = 1045;
 const IDM_LANG_EN: usize = 1046;
 const IDM_SLOT_REMOVE: usize = 1047;
 const IDM_SLOT_CLOSE_SOURCE: usize = 1048;
+const IDM_CHECK_UPDATES_NOW: usize = 1049;
+const IDM_TOGGLE_AUTO_UPDATES: usize = 1050;
 const IDM_MONITOR_BASE: usize = 2000;
 const IDM_PICK_WINDOW_BASE: usize = 3000;
 
@@ -983,6 +988,66 @@ impl AppState {
         }
     }
 
+    fn show_msg_box(
+        &self,
+        text: &str,
+        title: &str,
+        flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+    ) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+        let wtext = to_wide_null(text);
+        let wtitle = to_wide_null(title);
+        unsafe {
+            MessageBoxW(
+                self.hwnd,
+                PCWSTR(wtext.as_ptr()),
+                PCWSTR(wtitle.as_ptr()),
+                flags,
+            )
+        }
+    }
+
+    fn spawn_update_check(&self, silent: bool, delay_ms: u64) {
+        let hwnd_raw = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            if delay_ms > 0 {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+            let res = updater::check_latest_release();
+            let payload = Box::into_raw(Box::new((silent, res))) as isize;
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(hwnd_raw as *mut core::ffi::c_void),
+                    WM_UPDATE_CHECK_DONE,
+                    WPARAM(0),
+                    LPARAM(payload),
+                );
+            }
+        });
+    }
+
+    fn spawn_update_download(&self, download_url: String, html_url: String) {
+        let hwnd_raw = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let res = updater::download_and_replace_self(&download_url);
+            let payload = Box::into_raw(Box::new((html_url, res))) as isize;
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(hwnd_raw as *mut core::ffi::c_void),
+                    WM_UPDATE_DOWNLOAD_DONE,
+                    WPARAM(0),
+                    LPARAM(payload),
+                );
+            }
+        });
+    }
+
+    fn set_auto_check_updates(&mut self, enabled: bool) {
+        if self.config.auto_check_updates != enabled {
+            self.config.auto_check_updates = enabled;
+            save_config(&self.config);
+        }
+    }
+
     fn open_config_folder(&self) {
         if let Some(dir) = config_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
             let _ = std::fs::create_dir_all(&dir);
@@ -1226,9 +1291,24 @@ impl AppState {
                 s.add_explorer_menu,
             );
 
+            // 8. Updates
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            append_menu_str(menu, MF_STRING, IDM_CHECK_UPDATES_NOW, s.check_updates_now);
+            let auto_upd_flags = MF_STRING
+                | if self.config.auto_check_updates {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            append_menu_str(
+                menu,
+                auto_upd_flags,
+                IDM_TOGGLE_AUTO_UPDATES,
+                s.auto_check_updates,
+            );
 
-            // 8. Utility actions
+            // 9. Utility actions
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             append_menu_str(menu, MF_STRING, IDM_OPEN_CONFIG_DIR, s.open_config_dir);
             append_menu_str(menu, MF_STRING, IDM_RESET_DEFAULTS, s.reset_defaults);
 
@@ -2874,12 +2954,18 @@ unsafe extern "system" fn main_wnd_proc(
             WM_APPBAR_CALLBACK => {
                 if wparam.0 as u32 == ABN_POSCHANGED && state.visible && !state.config.auto_hide {
                     state.apply_layout_to_monitor();
+        if state.config.auto_check_updates {
+            state.spawn_update_check(true, 2000);
+        }
                 }
                 return LRESULT(0);
             }
             WM_DISPLAYCHANGE => {
                 if state.visible {
                     state.apply_layout_to_monitor();
+        if state.config.auto_check_updates {
+            state.spawn_update_check(true, 2000);
+        }
                 }
                 return LRESULT(0);
             }
@@ -2891,6 +2977,9 @@ unsafe extern "system" fn main_wnd_proc(
                 }
                 if state.visible {
                     state.apply_layout_to_monitor();
+        if state.config.auto_check_updates {
+            state.spawn_update_check(true, 2000);
+        }
                 }
                 return LRESULT(0);
             }
@@ -2899,6 +2988,86 @@ unsafe extern "system" fn main_wnd_proc(
                     WM_LBUTTONUP => state.toggle_visibility(),
                     WM_RBUTTONUP => state.show_tray_menu(),
                     _ => {}
+                }
+                return LRESULT(0);
+            }
+            WM_UPDATE_CHECK_DONE => {
+                if lparam.0 != 0 {
+                    let (silent, res) = *Box::from_raw(lparam.0 as *mut (bool, UpdateCheckResult));
+                    let s = state.s();
+                    match res {
+                        UpdateCheckResult::UpdateAvailable(rel) => {
+                            let msg = s
+                                .update_available_fmt
+                                .replace("{latest}", &rel.tag_name)
+                                .replace("{current}", CURRENT_VERSION);
+                            state.menu_open = true;
+                            let ans = state.show_msg_box(
+                                &msg,
+                                s.update_title,
+                                MB_YESNO | MB_ICONINFORMATION,
+                            );
+                            state.menu_open = false;
+                            if ans == IDYES {
+                                if let Some(url) = rel.exe_download_url {
+                                    state.spawn_update_download(url, rel.html_url);
+                                } else {
+                                    launch_app(&rel.html_url);
+                                }
+                            }
+                        }
+                        UpdateCheckResult::UpToDate => {
+                            if !silent {
+                                let msg = format!(
+                                    "{} (v{}).",
+                                    s.update_up_to_date_prefix, CURRENT_VERSION
+                                );
+                                state.menu_open = true;
+                                state.show_msg_box(
+                                    &msg,
+                                    s.update_title,
+                                    MB_OK | MB_ICONINFORMATION,
+                                );
+                                state.menu_open = false;
+                            }
+                        }
+                        UpdateCheckResult::Error => {
+                            if !silent {
+                                state.menu_open = true;
+                                state.show_msg_box(
+                                    s.update_check_failed,
+                                    s.update_title,
+                                    MB_OK | MB_ICONWARNING,
+                                );
+                                state.menu_open = false;
+                            }
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_UPDATE_DOWNLOAD_DONE => {
+                if lparam.0 != 0 {
+                    let (html_url, res) =
+                        *Box::from_raw(lparam.0 as *mut (String, Result<std::path::PathBuf, ()>));
+                    match res {
+                        Ok(new_exe) => {
+                            state.cleanup();
+                            let _ = updater::launch_updated_exe(&new_exe);
+                            let _ = DestroyWindow(hwnd);
+                        }
+                        Err(()) => {
+                            let s = state.s();
+                            state.menu_open = true;
+                            state.show_msg_box(
+                                s.update_install_failed,
+                                s.update_title,
+                                MB_OK | MB_ICONWARNING,
+                            );
+                            state.menu_open = false;
+                            launch_app(&html_url);
+                        }
+                    }
                 }
                 return LRESULT(0);
             }
@@ -2961,6 +3130,11 @@ unsafe extern "system" fn main_wnd_proc(
                         if let Some(sh) = state.slot_menu_target.take() {
                             state.close_slot_source_by_hwnd(sh);
                         }
+                    }
+                    IDM_CHECK_UPDATES_NOW => state.spawn_update_check(false, 0),
+                    IDM_TOGGLE_AUTO_UPDATES => {
+                        let next = !state.config.auto_check_updates;
+                        state.set_auto_check_updates(next);
                     }
                     IDM_EXIT => {
                         state.cleanup();
@@ -3169,6 +3343,9 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
 
         state.apply_layout_to_monitor();
+        if state.config.auto_check_updates {
+            state.spawn_update_check(true, 2000);
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

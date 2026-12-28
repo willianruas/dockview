@@ -3,21 +3,21 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Rust-Win32%20%2B%20DWM-CE422B?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
-  <img src="https://img.shields.io/badge/Tamanho-~300%20KB-3B82F6?style=for-the-badge" alt="Tamanho ~300 KB" />
+  <img src="https://img.shields.io/badge/Tamanho-~430%20KB-3B82F6?style=for-the-badge" alt="Tamanho ~430 KB" />
   <img src="https://img.shields.io/badge/Idiomas-PT--BR%20%7C%20EN-8B5CF6?style=for-the-badge" alt="PT-BR e English" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-22C55E?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
 > **Problema:** precisar monitorar várias janelas ao mesmo tempo (chat, terminal, dashboards, vídeos) sem consumir muita estrutura do PC e sem que janelas maximizadas cubram tudo.  
-> **Solução:** adicionar uma barra lateral fixa nativa no Windows 11 que exibe **miniaturas ao vivo** diretamente pela GPU (via `AppBar` + `DWM`), em um único executável de ~290 KB.
+> **Solução:** adicionar uma barra lateral fixa nativa no Windows 11 que exibe **miniaturas ao vivo** diretamente pela GPU (via `AppBar` + `DWM`), em um único executável portátil de ~430 KB.
 
 <p align="center">
   <img src="assets/preview.jpg" alt="Ilustração do DockView em uso no Windows 11" width="100%" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.4.0-windows-x64.zip">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20BAIXAR%20DOCKVIEW%20v0.4.0-PACOTE%20COMPLETO%20(.ZIP)-3B82F6?style=for-the-badge" alt="Baixar DockView v0.4.0 ZIP" />
+  <a href="https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.5.0-windows-x64.zip">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20BAIXAR%20DOCKVIEW%20v0.5.0-PACOTE%20COMPLETO%20(.ZIP)-3B82F6?style=for-the-badge" alt="Baixar DockView v0.5.0 ZIP" />
   </a>
   &nbsp;
   <a href="https://github.com/willianruas/dockview/releases/latest/download/dockview.exe">
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <sub>Sem Electron · Sem WebView2 · Sem instalador · Sem telemetria · Sem conexões de rede</sub>
+  <sub>Sem Electron · Sem WebView2 · Sem instalador · Sem telemetria · Auto-atualização opcional via GitHub Releases</sub>
 </p>
 
 ---
@@ -35,8 +35,8 @@
 
 | Opção | Arquivo | Ideal para |
 | :--- | :--- | :--- |
-| **Recomendada** | [**`DockView-v0.4.0-windows-x64.zip`**](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.4.0-windows-x64.zip) | Pacote completo (`dockview.exe`, `README.md` e `LICENSE`). |
-| **Direta** | [**`dockview.exe`**](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe) | Executável único portátil (~300 KB). |
+| **Recomendada** | [**`DockView-v0.5.0-windows-x64.zip`**](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.5.0-windows-x64.zip) | Pacote completo (`dockview.exe`, `README.md` e `LICENSE`). |
+| **Direta** | [**`dockview.exe`**](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe) | Executável único portátil (~430 KB). |
 | **Histórico** | [**Todas as Releases**](https://github.com/willianruas/dockview/releases/latest) | Consultar notas de versão e downloads anteriores. |
 
 ### Como usar em 3 passos
@@ -63,7 +63,8 @@
 - **Reordenação por arrastar e soltar:** arraste qualquer miniatura para cima ou para baixo para reorganizar a ordem ao vivo.
 - **Ações em lote:** adicione todas as janelas elegíveis abertas (ou limpe todas as miniaturas) em um clique pelo menu `+ Adicionar janela`.
 - **Barra de aplicativos rápidos:** grade compacta de ícones favoritos na parte inferior com botão `+` (`.exe`/`.lnk`), clique para abrir, botão direito para remover e persistência automática no `config.json`.
-- **Menu de configurações (`⚙`):** ao lado de `»` no cabeçalho — escolha lado, monitor, **Exibir/ocultar nome das janelas** (ganhando mais área de miniatura; clique direito na miniatura continua permitindo remover ou fechar), **Idioma (`Português (BR)` / `English`)**, auto-esconder, **Sempre no topo**, **Opacidade da barra** (`100%`, `92%`, `82%`), **Tamanho mínimo das miniaturas** (`90px`, `130px`, `180px`), **Iniciar com o Windows**, **Adicionar ao menu do Windows Explorer** (botão direito na Área de Trabalho/Explorer sem precisar de Admin), abrir pasta de configuração e restaurar padrões.
+- **Menu de configurações (`⚙`):** ao lado de `»` no cabeçalho — escolha lado, monitor, **Exibir/ocultar nome das janelas** (ganhando mais área de miniatura; clique direito na miniatura continua permitindo remover ou fechar), **Idioma (`Português (BR)` / `English`)**, auto-esconder, **Sempre no topo**, **Opacidade da barra** (`100%`, `92%`, `82%`), **Tamanho mínimo das miniaturas** (`90px`, `130px`, `180px`), **Iniciar com o Windows**, **Adicionar ao menu do Windows Explorer** (botão direito na Área de Trabalho/Explorer sem precisar de Admin), **Buscar atualizações agora / automaticamente**, abrir pasta de configuração e restaurar padrões.
+- **Auto-atualização nativa (WinHTTP):** verifica novas versões no GitHub Releases em segundo plano (sem travar a UI), baixa o novo `dockview.exe`, substitui o binário de forma segura e reinicia o aplicativo automaticamente. Pode ser desativada a qualquer momento em `⚙ → Buscar atualizações automaticamente`.
 - **Bandeja do sistema (System Tray):** clique esquerdo oculta/mostra; clique direito abre menu com *Auto-esconder*, *Lado (Direita/Esquerda)*, *Monitor* (multi-tela) e *Sair*.
 - **DPI PerMonitorV2:** manifesto embutido para nitidez em monitores com escalas diferentes.
 
@@ -106,6 +107,7 @@ Exemplo:
   "opacity_percent": 100,
   "min_thumb_logical_h": 90,
   "show_window_titles": true,
+  "auto_check_updates": true,
   "language": "pt",
   "pinned_apps": []
 }

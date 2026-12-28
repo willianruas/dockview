@@ -7,6 +7,7 @@ mod i18n;
 mod layout;
 mod registry;
 mod ui;
+mod updater;
 mod window_enum;
 
 use windows::core::w;
@@ -54,9 +55,24 @@ fn main() {
     }
 
     // 2. Prevent duplicate instances from competing for AppBar space.
-    let Some(_instance_guard) = acquire_single_instance() else {
+    // When relaunched by the self-updater (`--relaunch`), wait briefly for the previous process to exit.
+    let is_relaunch = std::env::args().any(|a| a == "--relaunch");
+    let mut instance_guard = acquire_single_instance();
+    if instance_guard.is_none() && is_relaunch {
+        for _ in 0..25 {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            instance_guard = acquire_single_instance();
+            if instance_guard.is_some() {
+                break;
+            }
+        }
+    }
+    let Some(_instance_guard) = instance_guard else {
         return;
     };
+
+    // 2b. Clean up any leftover `.old` executable from a previous auto-update.
+    updater::cleanup_old_binary();
 
     // 3. Zero Ghost-Space panic hook.
     install_panic_hook();
