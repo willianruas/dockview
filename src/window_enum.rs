@@ -2,23 +2,30 @@
 
 use std::mem::size_of;
 
+use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_MENU,
 };
+use windows::Win32::UI::Shell::{
+    SHGetFileInfoW, ShellExecuteW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetClassLongPtrW,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SendMessageTimeoutW,
-    SetForegroundWindow, ShowWindow, ASFW_ANY, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, HICON,
-    ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_GETICON,
-    WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+    SendMessageTimeoutW, SetForegroundWindow, ShowWindow, ASFW_ANY, GCLP_HICON, GCLP_HICONSM,
+    GWL_EXSTYLE, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WM_GETICON, WS_EX_TOOLWINDOW,
 };
 
 const MONITORINFOF_PRIMARY: u32 = 1;
@@ -300,6 +307,88 @@ pub fn minimize_window(target_hwnd: HWND) -> bool {
         }
         let _ = ShowWindow(target_hwnd, SW_MINIMIZE);
         true
+    }
+}
+
+/// Gracefully requests a window to close via `WM_CLOSE`.
+pub fn close_window(target_hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindow(target_hwnd).as_bool() {
+            return false;
+        }
+        PostMessageW(target_hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
+
+/// Opens an executable or shortcut via `ShellExecuteW`.
+pub fn launch_app(path: &str) {
+    let mut wide: Vec<u16> = path.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        ShellExecuteW(
+            HWND::default(),
+            w!("open"),
+            PCWSTR(wide.as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// Extracts the shell icon for an executable or shortcut (caller owns the returned `HICON`).
+pub fn extract_file_icon(path: &str) -> Option<HICON> {
+    let mut wide: Vec<u16> = path.encode_utf16().collect();
+    wide.push(0);
+    let mut sfi = SHFILEINFOW::default();
+    let res = unsafe {
+        SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            Default::default(),
+            Some(&mut sfi),
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        )
+    };
+    if res != 0 && !sfi.hIcon.is_invalid() && sfi.hIcon.0 as isize != 0 {
+        Some(sfi.hIcon)
+    } else {
+        None
+    }
+}
+
+/// Opens a native Windows file picker filtered to executables and shortcuts.
+pub fn pick_executable_file(owner: HWND) -> Option<String> {
+    let mut file_buf = vec![0u16; 1024];
+    // Double-null terminated filter string.
+    let filter: Vec<u16> = "Aplicativos (*.exe;*.lnk)\0*.exe;*.lnk\0Todos os arquivos (*.*)\0*.*\0\0"
+        .encode_utf16()
+        .collect();
+
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+
+    let ok = unsafe { GetOpenFileNameW(&mut ofn).as_bool() };
+    if !ok {
+        return None;
+    }
+
+    let len = file_buf
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(file_buf.len());
+    let path = String::from_utf16_lossy(&file_buf[..len]);
+    if path.is_empty() {
+        None
+    } else {
+        Some(path)
     }
 }
 

@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20BAIXAR%20DOCKVIEW%20v0.1.0-PACOTE%20COMPLETO%20(.ZIP)-3B82F6?style=for-the-badge" alt="Baixar DockView v0.1.0 ZIP" />
+  <a href="https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.2.0-windows-x64.zip">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20BAIXAR%20DOCKVIEW%20v0.2.0-PACOTE%20COMPLETO%20(.ZIP)-3B82F6?style=for-the-badge" alt="Baixar DockView v0.2.0 ZIP" />
   </a>
   &nbsp;
   <a href="https://github.com/willianruas/dockview/releases/latest/download/dockview.exe">
@@ -31,7 +31,7 @@
 
 | Opção | Arquivo | Ideal para |
 | :--- | :--- | :--- |
-| **Recomendada** | [**`DockView-v0.1.0-windows-x64.zip`**](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.1.0-windows-x64.zip) | Pacote completo (`dockview.exe`, `README.md` e `LICENSE`). |
+| **Recomendada** | [**`DockView-v0.2.0-windows-x64.zip`**](https://github.com/willianruas/dockview/releases/latest/download/DockView-v0.2.0-windows-x64.zip) | Pacote completo (`dockview.exe`, `README.md` e `LICENSE`). |
 | **Direta** | [**`dockview.exe`**](https://github.com/willianruas/dockview/releases/latest/download/dockview.exe) | Executável único portátil (~260 KB). |
 | **Histórico** | [**Todas as Releases**](https://github.com/willianruas/dockview/releases/latest) | Consultar notas de versão e downloads anteriores. |
 
@@ -55,7 +55,10 @@
 - **Layout proporcional com scroll:** preserva o *aspect ratio* das janelas de origem, comprime proporcionalmente até o piso de `90px` e ativa rolagem vertical suave com a roda do mouse.
 - **Redimensionamento dinâmico:** arraste a borda interna (splitter) entre `180px` e `45%` da largura útil do monitor; largura, lado, monitor e auto-esconder são salvos de forma atômica em `%APPDATA%\DockView\config.json`.
 - **Auto-esconder opcional:** recolhe a sidebar para uma faixa fina de `5px` na borda do monitor (liberando 100% da tela para janelas maximizadas) e expande automaticamente ao passar o mouse.
-- **Foco rápido:** clique esquerdo em qualquer miniatura restaura (se minimizada) e traz a janela à frente.
+- **Foco rápido e controle por clique:** clique esquerdo em qualquer miniatura restaura (se minimizada) e traz a janela à frente; se já estiver em evidência, minimiza. Clique com o **botão do meio** fecha a janela de origem.
+- **Reordenação por arrastar e soltar:** arraste qualquer miniatura para cima ou para baixo para reorganizar a ordem ao vivo.
+- **Ações em lote:** adicione todas as janelas elegíveis abertas (ou limpe todas as miniaturas) em um clique pelo menu `+ Adicionar janela`.
+- **Barra de aplicativos rápidos:** grade compacta de ícones favoritos na parte inferior com botão `+` (`.exe`/`.lnk`), clique para abrir, botão direito para remover e persistência automática no `config.json`.
 - **Bandeja do sistema (System Tray):** clique esquerdo oculta/mostra; clique direito abre menu com *Auto-esconder*, *Lado (Direita/Esquerda)*, *Monitor* (multi-tela) e *Sair*.
 - **DPI PerMonitorV2:** manifesto embutido para nitidez em monitores com escalas diferentes.
 
@@ -93,7 +96,8 @@ Exemplo:
   "edge": "right",
   "width_logical_px": 260,
   "monitor_device": null,
-  "auto_hide": false
+  "auto_hide": false,
+  "pinned_apps": []
 }
 ```
 

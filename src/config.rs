@@ -20,6 +20,12 @@ pub enum DockEdge {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedApp {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DockConfig {
     pub version: u32,
     pub edge: DockEdge,
@@ -27,6 +33,8 @@ pub struct DockConfig {
     pub monitor_device: Option<String>,
     #[serde(default)]
     pub auto_hide: bool,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedApp>,
 }
 
 impl Default for DockConfig {
@@ -37,6 +45,7 @@ impl Default for DockConfig {
             width_logical_px: DEFAULT_WIDTH_LOGICAL_PX,
             monitor_device: None,
             auto_hide: false,
+            pinned_apps: Vec::new(),
         }
     }
 }
@@ -159,6 +168,10 @@ mod tests {
             width_logical_px: 340,
             monitor_device: Some("\\\\.\\DISPLAY2".to_string()),
             auto_hide: true,
+            pinned_apps: vec![PinnedApp {
+                name: "Notepad".to_string(),
+                path: r"C:\Windows\System32\notepad.exe".to_string(),
+            }],
         };
 
         save_config_to(&path, &cfg1).unwrap();
@@ -208,6 +221,7 @@ mod tests {
         let cfg = load_config_from(&path);
         assert_eq!(cfg.width_logical_px, 280);
         assert!(!cfg.auto_hide);
+        assert!(cfg.pinned_apps.is_empty());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

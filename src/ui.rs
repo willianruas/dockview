@@ -24,29 +24,30 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, DrawIconEx, GetClientRect, GetCursorPos, GetMessageW, GetParent,
-    GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, LoadImageW, PostQuitMessage,
-    RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_HREDRAW,
-    CS_VREDRAW, DI_NORMAL, GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-    IDC_SIZEWE, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-    TPM_TOPALIGN, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-    WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+    DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetCursorPos, GetMessageW,
+    GetParent, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, LoadImageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW,
+    CS_HREDRAW, CS_VREDRAW, DI_NORMAL, GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST,
+    IDC_ARROW, IDC_HAND, IDC_SIZEWE, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_CHECKED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN,
+    TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE,
+    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::appbar::{AppBarGuard, WM_APPBAR_CALLBACK};
-use crate::config::{save_config, DockConfig, DockEdge};
+use crate::config::{save_config, DockConfig, DockEdge, PinnedApp};
 use crate::dwm::{self, DwmThumbnail};
 use crate::layout::{compute_layout, LayoutInput, SlotRect};
 use crate::window_enum::{
-    enum_monitors, find_monitor_or_primary, focus_window, foreground_window_raw, get_window_icon,
-    get_window_title, is_window_alive, is_window_minimized, list_eligible_windows, minimize_window,
-    MonitorInfo, WindowInfo,
+    close_window, enum_monitors, extract_file_icon, find_monitor_or_primary, focus_window,
+    foreground_window_raw, get_window_icon, get_window_title, is_window_alive, is_window_minimized,
+    launch_app, list_eligible_windows, minimize_window, pick_executable_file, MonitorInfo,
+    WindowInfo,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 101;
@@ -62,6 +63,10 @@ const IDM_TOGGLE_AUTOHIDE: usize = 1002;
 const IDM_EDGE_RIGHT: usize = 1003;
 const IDM_EDGE_LEFT: usize = 1004;
 const IDM_EXIT: usize = 1005;
+const IDM_ADD_ALL_WINDOWS: usize = 1010;
+const IDM_CLEAR_ALL_WINDOWS: usize = 1011;
+const IDM_APP_OPEN: usize = 1020;
+const IDM_APP_REMOVE: usize = 1021;
 const IDM_MONITOR_BASE: usize = 2000;
 const IDM_PICK_WINDOW_BASE: usize = 3000;
 
@@ -75,6 +80,10 @@ const SCROLL_STEP_LOGICAL: i32 = 48;
 const ADD_BTN_LOGICAL_W: i32 = 168;
 const ADD_BTN_LOGICAL_H: i32 = 34;
 const ADD_BTN_AREA_LOGICAL_H: i32 = 54;
+const APP_TILE_LOGICAL: i32 = 34;
+const APP_GAP_LOGICAL: i32 = 6;
+const APP_PAD_LOGICAL: i32 = 8;
+const DRAG_THRESHOLD_LOGICAL: i32 = 6;
 const AUTOHIDE_STRIP_LOGICAL_W: i32 = 5;
 const AUTOHIDE_GRACE_PX: i32 = 12;
 const RESIZE_DEBOUNCE: Duration = Duration::from_millis(16);
@@ -259,12 +268,28 @@ impl Drop for PinnedSlot {
     }
 }
 
+struct AppEntry {
+    app: PinnedApp,
+    icon: Option<HICON>,
+}
+
+impl Drop for AppEntry {
+    fn drop(&mut self) {
+        if let Some(ico) = self.icon.take() {
+            unsafe {
+                let _ = DestroyIcon(ico);
+            }
+        }
+    }
+}
+
 struct AppState {
     hinstance: HINSTANCE,
     hwnd: HWND,
     header_hwnd: HWND,
     splitter_hwnd: HWND,
     scroll_hwnd: HWND,
+    apps_hwnd: HWND,
     appbar: AppBarGuard,
     tray: TrayIcon,
     fonts: FontSet,
@@ -278,6 +303,12 @@ struct AppState {
     monitors_menu_cache: Vec<String>,
     picker_menu_cache: Vec<WindowInfo>,
     slots: Vec<PinnedSlot>,
+    app_entries: Vec<AppEntry>,
+    app_hover_index: Option<usize>, // usize::MAX represents the "+" add-app tile
+    app_menu_target: Option<usize>,
+    dragging_slot_hwnd: Option<HWND>,
+    drag_start_y: i32,
+    drag_moved: bool,
     scroll_offset: i32,
     max_scroll: i32,
     wm_taskbar_created: u32,
@@ -492,12 +523,145 @@ impl AppState {
         }
     }
 
+    fn apps_bar_height(&self, content_w: i32) -> i32 {
+        let tile = scale_dpi(APP_TILE_LOGICAL, self.current_dpi);
+        let gap = scale_dpi(APP_GAP_LOGICAL, self.current_dpi);
+        let pad = scale_dpi(APP_PAD_LOGICAL, self.current_dpi);
+        let total_tiles = self.app_entries.len() + 1; // +1 for "+" tile
+        let usable_w = (content_w - 2 * pad).max(tile);
+        let cols = ((usable_w + gap) / (tile + gap)).max(1) as usize;
+        let rows = total_tiles.div_ceil(cols).max(1) as i32;
+        pad * 2 + rows * tile + (rows - 1) * gap
+    }
+
+    /// Computes tile rectangles inside `apps_hwnd` client area: `(app_rects, add_rect)`.
+    fn apps_tile_rects(&self) -> (Vec<RECT>, RECT) {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.apps_hwnd, &mut rc);
+        }
+        let cw = (rc.right - rc.left).max(1);
+        let tile = scale_dpi(APP_TILE_LOGICAL, self.current_dpi);
+        let gap = scale_dpi(APP_GAP_LOGICAL, self.current_dpi);
+        let pad = scale_dpi(APP_PAD_LOGICAL, self.current_dpi);
+        let usable_w = (cw - 2 * pad).max(tile);
+        let cols = ((usable_w + gap) / (tile + gap)).max(1) as usize;
+
+        let mut app_rects = Vec::with_capacity(self.app_entries.len());
+        let total = self.app_entries.len() + 1;
+        let mut add_rect = RECT::default();
+
+        for idx in 0..total {
+            let row = (idx / cols) as i32;
+            let col = (idx % cols) as i32;
+            let left = pad + col * (tile + gap);
+            let top = pad + row * (tile + gap);
+            let r = RECT {
+                left,
+                top,
+                right: left + tile,
+                bottom: top + tile,
+            };
+            if idx < self.app_entries.len() {
+                app_rects.push(r);
+            } else {
+                add_rect = r;
+            }
+        }
+
+        (app_rects, add_rect)
+    }
+
+    fn sync_apps_to_config(&mut self) {
+        self.config.pinned_apps = self.app_entries.iter().map(|e| e.app.clone()).collect();
+        save_config(&self.config);
+    }
+
+    fn add_pinned_app_dialog(&mut self) {
+        self.menu_open = true;
+        let picked = pick_executable_file(self.hwnd);
+        self.menu_open = false;
+
+        let Some(path) = picked else {
+            return;
+        };
+
+        let lower = path.to_lowercase();
+        if self
+            .app_entries
+            .iter()
+            .any(|e| e.app.path.to_lowercase() == lower)
+        {
+            return;
+        }
+
+        let name = std::path::Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("App")
+            .to_string();
+        let icon = extract_file_icon(&path);
+        self.app_entries.push(AppEntry {
+            app: PinnedApp { name, path },
+            icon,
+        });
+        self.sync_apps_to_config();
+        self.layout_children();
+        unsafe {
+            let _ = InvalidateRect(self.apps_hwnd, None, true);
+        }
+    }
+
+    fn remove_pinned_app(&mut self, index: usize) {
+        if index < self.app_entries.len() {
+            self.app_entries.remove(index);
+            self.app_hover_index = None;
+            self.sync_apps_to_config();
+            self.layout_children();
+            unsafe {
+                let _ = InvalidateRect(self.apps_hwnd, None, true);
+            }
+        }
+    }
+
+    fn show_app_context_menu(&mut self, index: usize) {
+        if index >= self.app_entries.len() {
+            return;
+        }
+        self.app_menu_target = Some(index);
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let _ = AppendMenuW(menu, MF_STRING, IDM_APP_OPEN, w!("Abrir"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, MF_STRING, IDM_APP_REMOVE, w!("Remover da barra"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            self.menu_open = true;
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            self.menu_open = false;
+            let _ = DestroyMenu(menu);
+        }
+    }
+
     fn layout_children(&mut self) {
         if self.auto_hidden {
             unsafe {
                 let _ = ShowWindow(self.header_hwnd, SW_HIDE);
                 let _ = ShowWindow(self.splitter_hwnd, SW_HIDE);
                 let _ = ShowWindow(self.scroll_hwnd, SW_HIDE);
+                let _ = ShowWindow(self.apps_hwnd, SW_HIDE);
             }
             self.hide_all_thumbnails();
             return;
@@ -517,12 +681,16 @@ impl AppState {
             DockEdge::Left => ((client_w - split_w).max(0), 0),
         };
         let content_w = (client_w - split_w).max(1);
-        let scroll_h = (client_h - hdr_h).max(1);
+        let apps_h = self
+            .apps_bar_height(content_w)
+            .min((client_h - hdr_h - scale_dpi(80, self.current_dpi)).max(scale_dpi(44, self.current_dpi)));
+        let scroll_h = (client_h - hdr_h - apps_h).max(1);
 
         unsafe {
             let _ = ShowWindow(self.header_hwnd, SW_SHOW);
             let _ = ShowWindow(self.splitter_hwnd, SW_SHOW);
             let _ = ShowWindow(self.scroll_hwnd, SW_SHOW);
+            let _ = ShowWindow(self.apps_hwnd, SW_SHOW);
             let _ = SetWindowPos(
                 self.splitter_hwnd,
                 HWND::default(),
@@ -550,6 +718,16 @@ impl AppState {
                 scroll_h,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+            let _ = SetWindowPos(
+                self.apps_hwnd,
+                HWND::default(),
+                content_x,
+                hdr_h + scroll_h,
+                content_w,
+                apps_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = InvalidateRect(self.apps_hwnd, None, false);
         }
 
         self.relayout_slots();
@@ -814,16 +992,32 @@ impl AppState {
         }
     }
 
-    fn toggle_pin_window(&mut self, target_raw: isize) {
-        if let Some(pos) = self.slots.iter().position(|s| s.src_hwnd == target_raw) {
-            self.slots.remove(pos);
-            self.relayout_slots();
-            return;
+    fn add_all_eligible_windows(&mut self) {
+        let windows = list_eligible_windows(self.hwnd);
+        let mut added = false;
+        for win in windows {
+            if !self.slots.iter().any(|s| s.src_hwnd == win.hwnd) {
+                self.toggle_pin_window_no_relayout(win.hwnd);
+                added = true;
+            }
         }
+        if added {
+            self.relayout_slots();
+        }
+    }
 
+    fn clear_all_windows(&mut self) {
+        if !self.slots.is_empty() {
+            self.slots.clear();
+            self.scroll_offset = 0;
+            self.relayout_slots();
+        }
+    }
+
+    fn toggle_pin_window_no_relayout(&mut self, target_raw: isize) -> bool {
         let target_hwnd = HWND(target_raw as *mut core::ffi::c_void);
         if !is_window_alive(target_raw) {
-            return;
+            return false;
         }
 
         let title = get_window_title(target_hwnd);
@@ -831,7 +1025,7 @@ impl AppState {
 
         // CRITICAL: Register thumbnail on TOP-LEVEL `self.hwnd` (Win32 DWM rejects WS_CHILD).
         let Ok(thumb) = DwmThumbnail::register(self.hwnd, target_hwnd) else {
-            return;
+            return false;
         };
 
         let slot_hwnd = unsafe {
@@ -851,7 +1045,7 @@ impl AppState {
             )
         };
         let Ok(slot_hwnd) = slot_hwnd else {
-            return;
+            return false;
         };
 
         let source_size = thumb.query_source_size().unwrap_or((1920, 1080));
@@ -871,8 +1065,69 @@ impl AppState {
             hovered: false,
             close_hovered: false,
         });
+        true
+    }
 
-        self.relayout_slots();
+    fn toggle_pin_window(&mut self, target_raw: isize) {
+        if let Some(pos) = self.slots.iter().position(|s| s.src_hwnd == target_raw) {
+            self.slots.remove(pos);
+            self.relayout_slots();
+            return;
+        }
+
+        if self.toggle_pin_window_no_relayout(target_raw) {
+            self.relayout_slots();
+        }
+    }
+
+    fn close_slot_source_by_hwnd(&mut self, slot_hwnd: HWND) {
+        let Some(pos) = self.slots.iter().position(|s| s.slot_hwnd == slot_hwnd) else {
+            return;
+        };
+        let src_raw = self.slots[pos].src_hwnd;
+        let target_hwnd = HWND(src_raw as *mut core::ffi::c_void);
+        if !close_window(target_hwnd) {
+            self.slots.remove(pos);
+            self.relayout_slots();
+        }
+    }
+
+    fn handle_slot_drag_move(&mut self, dragged_hwnd: HWND, screen_y: i32) {
+        if self.dragging_slot_hwnd != Some(dragged_hwnd) {
+            return;
+        }
+        let threshold = scale_dpi(DRAG_THRESHOLD_LOGICAL, self.current_dpi);
+        if !self.drag_moved && (screen_y - self.drag_start_y).abs() < threshold {
+            return;
+        }
+        self.drag_moved = true;
+
+        let Some(drag_idx) = self.slots.iter().position(|s| s.slot_hwnd == dragged_hwnd) else {
+            return;
+        };
+
+        let mut scroll_rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.scroll_hwnd, &mut scroll_rect);
+        }
+        let local_y = screen_y - scroll_rect.top;
+
+        // Live swap when cursor crosses another slot's vertical midpoint.
+        for idx in 0..self.slots.len() {
+            if idx == drag_idx {
+                continue;
+            }
+            if let Some(r) = self.slots[idx].last_rect {
+                let mid = r.slot_y + r.slot_h / 2;
+                let crossed = (drag_idx < idx && local_y > mid) || (drag_idx > idx && local_y < mid);
+                if crossed {
+                    let moved = self.slots.remove(drag_idx);
+                    self.slots.insert(idx, moved);
+                    self.relayout_slots();
+                    break;
+                }
+            }
+        }
     }
 
     fn remove_slot_by_hwnd(&mut self, slot_hwnd: HWND) {
@@ -1020,6 +1275,22 @@ impl AppState {
                     w!("Nenhuma janela elegível aberta"),
                 );
             } else {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    IDM_ADD_ALL_WINDOWS,
+                    w!("+ Adicionar todas as janelas"),
+                );
+                if !self.slots.is_empty() {
+                    let _ = AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        IDM_CLEAR_ALL_WINDOWS,
+                        w!("Limpar todas as miniaturas"),
+                    );
+                }
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
                 for (idx, win) in windows.iter().enumerate() {
                     let is_pinned = self.slots.iter().any(|s| s.src_hwnd == win.hwnd);
                     let display_title = if win.title.chars().count() > 52 {
@@ -1804,6 +2075,12 @@ unsafe extern "system" fn slot_wnd_proc(
         }
         WM_MOUSEMOVE => {
             if let Some(state) = get_state(main_hwnd) {
+                if state.dragging_slot_hwnd == Some(hwnd) {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    state.handle_slot_drag_move(hwnd, pt.y);
+                    return LRESULT(0);
+                }
                 let close_rc = state.slot_close_rect(hwnd);
                 let over_close = point_in_rect(close_rc, lparam_x(lparam), lparam_y(lparam));
                 if let Some(slot) = state.slots.iter_mut().find(|s| s.slot_hwnd == hwnd) {
@@ -1828,24 +2105,67 @@ unsafe extern "system" fn slot_wnd_proc(
         }
         WM_MOUSELEAVE => {
             if let Some(state) = get_state(main_hwnd) {
-                if let Some(slot) = state.slots.iter_mut().find(|s| s.slot_hwnd == hwnd) {
-                    if slot.hovered || slot.close_hovered {
-                        slot.hovered = false;
-                        slot.close_hovered = false;
-                        let _ = InvalidateRect(hwnd, None, false);
+                if state.dragging_slot_hwnd.is_none() {
+                    if let Some(slot) = state.slots.iter_mut().find(|s| s.slot_hwnd == hwnd) {
+                        if slot.hovered || slot.close_hovered {
+                            slot.hovered = false;
+                            slot.close_hovered = false;
+                            let _ = InvalidateRect(hwnd, None, false);
+                        }
                     }
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONDOWN => {
+            if let Some(state) = get_state(main_hwnd) {
+                let close_rc = state.slot_close_rect(hwnd);
+                if !point_in_rect(close_rc, lparam_x(lparam), lparam_y(lparam)) {
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    state.dragging_slot_hwnd = Some(hwnd);
+                    state.drag_start_y = pt.y;
+                    state.drag_moved = false;
+                    let _ = SetCapture(hwnd);
                 }
             }
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
             if let Some(state) = get_state(main_hwnd) {
+                let was_dragging = state.dragging_slot_hwnd == Some(hwnd);
+                let did_move = state.drag_moved;
+                if was_dragging {
+                    state.dragging_slot_hwnd = None;
+                    state.drag_moved = false;
+                    let _ = ReleaseCapture();
+                }
+
+                if did_move {
+                    return LRESULT(0);
+                }
+
                 let close_rc = state.slot_close_rect(hwnd);
                 if point_in_rect(close_rc, lparam_x(lparam), lparam_y(lparam)) {
                     state.remove_slot_by_hwnd(hwnd);
                 } else {
                     state.focus_slot_by_hwnd(hwnd);
                 }
+            }
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            if let Some(state) = get_state(main_hwnd) {
+                if state.dragging_slot_hwnd == Some(hwnd) {
+                    state.dragging_slot_hwnd = None;
+                    state.drag_moved = false;
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_MBUTTONUP => {
+            if let Some(state) = get_state(main_hwnd) {
+                state.close_slot_source_by_hwnd(hwnd);
             }
             return LRESULT(0);
         }
@@ -1861,6 +2181,219 @@ unsafe extern "system" fn slot_wnd_proc(
                     };
                     state.scroll_offset = next.clamp(0, state.max_scroll);
                     state.relayout_slots();
+                }
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe extern "system" fn apps_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let parent = GetParent(hwnd).unwrap_or_default();
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rc);
+
+            let bg = CreateSolidBrush(COLOR_BG_HEADER);
+            FillRect(hdc, &rc, bg);
+            let _ = DeleteObject(bg);
+
+            // Top 1px divider separating AppsBar from ScrollContainer.
+            let sep_pen = CreatePen(PS_SOLID, 1, COLOR_BORDER_SUBTLE);
+            let old_pen = SelectObject(hdc, sep_pen);
+            let _ = MoveToEx(hdc, 0, 0, None);
+            let _ = LineTo(hdc, rc.right, 0);
+            SelectObject(hdc, old_pen);
+            let _ = DeleteObject(sep_pen);
+
+            if let Some(state) = get_state(parent) {
+                let (app_rects, add_rect) = state.apps_tile_rects();
+                let r = scale_dpi(8, state.current_dpi);
+
+                // Pinned app icon tiles
+                for (idx, tile_rc) in app_rects.iter().enumerate() {
+                    let hovered = state.app_hover_index == Some(idx);
+                    if hovered {
+                        let br = CreateSolidBrush(COLOR_BG_SLOT_HOVER);
+                        let pn = CreatePen(PS_SOLID, 1, COLOR_ACCENT_ACTIVE);
+                        let ob = SelectObject(hdc, br);
+                        let op = SelectObject(hdc, pn);
+                        let _ = RoundRect(
+                            hdc,
+                            tile_rc.left,
+                            tile_rc.top,
+                            tile_rc.right,
+                            tile_rc.bottom,
+                            r,
+                            r,
+                        );
+                        SelectObject(hdc, ob);
+                        SelectObject(hdc, op);
+                        let _ = DeleteObject(br);
+                        let _ = DeleteObject(pn);
+                    }
+
+                    if let Some(entry) = state.app_entries.get(idx) {
+                        if let Some(ico) = entry.icon {
+                            let ico_sz = scale_dpi(22, state.current_dpi);
+                            let ix = tile_rc.left + ((tile_rc.right - tile_rc.left - ico_sz) / 2);
+                            let iy = tile_rc.top + ((tile_rc.bottom - tile_rc.top - ico_sz) / 2);
+                            let _ = DrawIconEx(hdc, ix, iy, ico, ico_sz, ico_sz, 0, None, DI_NORMAL);
+                        } else {
+                            // Fallback initial letter if no icon could be extracted.
+                            SetBkMode(hdc, TRANSPARENT);
+                            SetTextColor(hdc, COLOR_TEXT_PRIMARY);
+                            let of = SelectObject(hdc, state.fonts.small);
+                            let ch = entry.app.name.chars().next().unwrap_or('A').to_uppercase().to_string();
+                            let mut wch = to_wide(&ch);
+                            let mut tr = *tile_rc;
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut wch,
+                                &mut tr,
+                                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                            );
+                            SelectObject(hdc, of);
+                        }
+                    }
+                }
+
+                // Trailing "+" add-app tile
+                let add_hovered = state.app_hover_index == Some(usize::MAX);
+                let add_br = CreateSolidBrush(if add_hovered {
+                    COLOR_BG_SLOT_HOVER
+                } else {
+                    COLOR_BG_BASE
+                });
+                let add_pn = CreatePen(
+                    PS_SOLID,
+                    1,
+                    if add_hovered {
+                        COLOR_ACCENT_ACTIVE
+                    } else {
+                        COLOR_BORDER_SPLITTER
+                    },
+                );
+                let ob = SelectObject(hdc, add_br);
+                let op = SelectObject(hdc, add_pn);
+                let _ = RoundRect(
+                    hdc,
+                    add_rect.left,
+                    add_rect.top,
+                    add_rect.right,
+                    add_rect.bottom,
+                    r,
+                    r,
+                );
+                SelectObject(hdc, ob);
+                SelectObject(hdc, op);
+                let _ = DeleteObject(add_br);
+                let _ = DeleteObject(add_pn);
+
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(
+                    hdc,
+                    if add_hovered {
+                        COLOR_TEXT_PRIMARY
+                    } else {
+                        COLOR_TEXT_MUTED
+                    },
+                );
+                let of = SelectObject(hdc, state.fonts.title);
+                let mut plus = to_wide("+");
+                let mut pr = add_rect;
+                let _ = DrawTextW(
+                    hdc,
+                    &mut plus,
+                    &mut pr,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+                SelectObject(hdc, of);
+            }
+
+            let _ = EndPaint(hwnd, &ps);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            if let Some(state) = get_state(parent) {
+                let x = lparam_x(lparam);
+                let y = lparam_y(lparam);
+                let (app_rects, add_rect) = state.apps_tile_rects();
+                let mut next = None;
+                for (idx, r) in app_rects.iter().enumerate() {
+                    if point_in_rect(*r, x, y) {
+                        next = Some(idx);
+                        break;
+                    }
+                }
+                if next.is_none() && point_in_rect(add_rect, x, y) {
+                    next = Some(usize::MAX);
+                }
+                if next != state.app_hover_index {
+                    state.app_hover_index = next;
+                    if next.is_some() {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                    }
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            if let Some(state) = get_state(parent) {
+                if state.app_hover_index.is_some() {
+                    state.app_hover_index = None;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            if let Some(state) = get_state(parent) {
+                let x = lparam_x(lparam);
+                let y = lparam_y(lparam);
+                let (app_rects, add_rect) = state.apps_tile_rects();
+                for (idx, r) in app_rects.iter().enumerate() {
+                    if point_in_rect(*r, x, y) {
+                        if let Some(entry) = state.app_entries.get(idx) {
+                            launch_app(&entry.app.path);
+                        }
+                        return LRESULT(0);
+                    }
+                }
+                if point_in_rect(add_rect, x, y) {
+                    state.add_pinned_app_dialog();
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
+            if let Some(state) = get_state(parent) {
+                let x = lparam_x(lparam);
+                let y = lparam_y(lparam);
+                let (app_rects, _) = state.apps_tile_rects();
+                for (idx, r) in app_rects.iter().enumerate() {
+                    if point_in_rect(*r, x, y) {
+                        state.show_app_context_menu(idx);
+                        return LRESULT(0);
+                    }
                 }
             }
             return LRESULT(0);
@@ -1968,6 +2501,20 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     IDM_EDGE_RIGHT => state.set_edge(DockEdge::Right),
                     IDM_EDGE_LEFT => state.set_edge(DockEdge::Left),
+                    IDM_ADD_ALL_WINDOWS => state.add_all_eligible_windows(),
+                    IDM_CLEAR_ALL_WINDOWS => state.clear_all_windows(),
+                    IDM_APP_OPEN => {
+                        if let Some(idx) = state.app_menu_target.take() {
+                            if let Some(entry) = state.app_entries.get(idx) {
+                                launch_app(&entry.app.path);
+                            }
+                        }
+                    }
+                    IDM_APP_REMOVE => {
+                        if let Some(idx) = state.app_menu_target.take() {
+                            state.remove_pinned_app(idx);
+                        }
+                    }
                     IDM_EXIT => {
                         state.cleanup();
                         let _ = DestroyWindow(hwnd);
@@ -2038,6 +2585,7 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
         register(w!("DockView_Splitter"), splitter_wnd_proc, size_we);
         register(w!("DockView_ScrollContainer"), scroll_wnd_proc, arrow);
         register(w!("DockView_Slot"), slot_wnd_proc, hand);
+        register(w!("DockView_AppsBar"), apps_wnd_proc, hand);
 
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -2092,7 +2640,22 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
             0,
             HEADER_LOGICAL_H,
             config.width_logical_px,
-            560,
+            510,
+            hwnd,
+            None,
+            hinstance,
+            None,
+        )?;
+
+        let apps_hwnd = CreateWindowExW(
+            Default::default(),
+            w!("DockView_AppsBar"),
+            w!(""),
+            WS_CHILD | WS_VISIBLE,
+            0,
+            550,
+            config.width_logical_px,
+            50,
             hwnd,
             None,
             hinstance,
@@ -2107,12 +2670,22 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
         let appbar = AppBarGuard::new(hwnd, config.edge);
         let tray = TrayIcon::new(hwnd, hinstance);
 
+        let app_entries: Vec<AppEntry> = config
+            .pinned_apps
+            .iter()
+            .map(|app| AppEntry {
+                app: app.clone(),
+                icon: extract_file_icon(&app.path),
+            })
+            .collect();
+
         let mut state = Box::new(AppState {
             hinstance,
             hwnd,
             header_hwnd,
             splitter_hwnd,
             scroll_hwnd,
+            apps_hwnd,
             appbar,
             tray,
             fonts: FontSet::new(96),
@@ -2125,6 +2698,12 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
             monitors_menu_cache: Vec::new(),
             picker_menu_cache: Vec::new(),
             slots: Vec::new(),
+            app_entries,
+            app_hover_index: None,
+            app_menu_target: None,
+            dragging_slot_hwnd: None,
+            drag_start_y: 0,
+            drag_moved: false,
             scroll_offset: 0,
             max_scroll: 0,
             wm_taskbar_created,
