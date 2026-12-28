@@ -4,7 +4,9 @@ use std::mem::size_of;
 
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
@@ -21,7 +23,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetClassLongPtrW,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
     SendMessageTimeoutW, SetForegroundWindow, ShowWindow, ASFW_ANY, GCLP_HICON, GCLP_HICONSM,
     GWL_EXSTYLE, HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SW_MINIMIZE,
@@ -400,4 +402,68 @@ pub fn is_window_minimized(hwnd_raw: isize) -> bool {
 
 pub fn foreground_window_raw() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
+}
+
+/// Computes the clean visible source rectangle inside a DWM thumbnail surface `(src_w, src_h)`
+/// by trimming Windows' invisible drop-shadow borders (`GetWindowRect` vs `DWMWA_EXTENDED_FRAME_BOUNDS`).
+pub fn compute_visible_source_rect(hwnd_raw: isize, src_w: i32, src_h: i32) -> RECT {
+    let full = RECT {
+        left: 0,
+        top: 0,
+        right: src_w.max(1),
+        bottom: src_h.max(1),
+    };
+    if src_w <= 0 || src_h <= 0 {
+        return full;
+    }
+
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            return full;
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(hwnd, &mut wr).is_err() {
+            return full;
+        }
+        let mut ef = RECT::default();
+        let ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut ef as *mut RECT as *mut core::ffi::c_void,
+            size_of::<RECT>() as u32,
+        )
+        .is_ok();
+        if !ok {
+            return full;
+        }
+
+        let wr_w = wr.right - wr.left;
+        let wr_h = wr.bottom - wr.top;
+        // Guard against DPI-virtualization scale mismatch between GetWindowRect and DWM surface.
+        if wr_w <= 0 || wr_h <= 0 {
+            return full;
+        }
+        let scale_x = (src_w as f64) / (wr_w as f64);
+        let scale_y = (src_h as f64) / (wr_h as f64);
+
+        let pad_l = (((ef.left - wr.left).max(0) as f64) * scale_x).round() as i32;
+        let pad_t = (((ef.top - wr.top).max(0) as f64) * scale_y).round() as i32;
+        let pad_r = (((wr.right - ef.right).max(0) as f64) * scale_x).round() as i32;
+        let pad_b = (((wr.bottom - ef.bottom).max(0) as f64) * scale_y).round() as i32;
+
+        let max_pad_x = src_w / 6;
+        let max_pad_y = src_h / 6;
+        let left = pad_l.clamp(0, max_pad_x);
+        let top = pad_t.clamp(0, max_pad_y);
+        let right = (src_w - pad_r.clamp(0, max_pad_x)).max(left + 1);
+        let bottom = (src_h - pad_b.clamp(0, max_pad_y)).max(top + 1);
+
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
 }

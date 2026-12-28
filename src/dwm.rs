@@ -60,7 +60,9 @@ impl DwmThumbnail {
             rcSource: rc_source,
             opacity,
             fVisible: BOOL(if visible { 1 } else { 0 }),
-            fSourceClientAreaOnly: BOOL(1),
+            // FALSE avoids WebView2/WinUI3/Electron (New Teams, New Outlook) client-area
+            // offset and cropping bugs; invisible DWM shadow margins are trimmed via `rcSource`.
+            fSourceClientAreaOnly: BOOL(0),
         };
         unsafe { DwmUpdateThumbnailProperties(self.handle, &props) }
     }

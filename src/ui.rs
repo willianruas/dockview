@@ -52,10 +52,10 @@ use crate::layout::{compute_layout, LayoutInput, SlotRect};
 use crate::registry;
 use crate::updater::{self, UpdateCheckResult, CURRENT_VERSION};
 use crate::window_enum::{
-    close_window, enum_monitors, extract_file_icon, find_monitor_or_primary, focus_window,
-    foreground_window_raw, get_window_icon, get_window_title, is_window_alive, is_window_minimized,
-    launch_app, list_eligible_windows, minimize_window, pick_executable_file, MonitorInfo,
-    WindowInfo,
+    close_window, compute_visible_source_rect, enum_monitors, extract_file_icon,
+    find_monitor_or_primary, focus_window, foreground_window_raw, get_window_icon,
+    get_window_title, is_window_alive, is_window_minimized, launch_app, list_eligible_windows,
+    minimize_window, pick_executable_file, MonitorInfo, WindowInfo,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 101;
@@ -568,23 +568,22 @@ impl AppState {
         let vis_top = dest_top.max(clip_top);
         let vis_bottom = dest_bottom.min(clip_bottom);
 
+        let (sw, sh) = slot.source_size;
+        let base_src = compute_visible_source_rect(slot.src_hwnd, sw, sh);
+        let base_h = (base_src.bottom - base_src.top).max(1);
+
         let src_rect = if vis_top > dest_top || vis_bottom < dest_bottom {
-            let (sw, sh) = slot.source_size;
-            if sw > 0 && sh > 0 {
-                let h_f = rect.thumb_h as f64;
-                let top_frac = (vis_top - dest_top) as f64 / h_f;
-                let bot_frac = (vis_bottom - dest_top) as f64 / h_f;
-                Some(RECT {
-                    left: 0,
-                    top: (top_frac * sh as f64).round() as i32,
-                    right: sw,
-                    bottom: (bot_frac * sh as f64).round() as i32,
-                })
-            } else {
-                None
-            }
+            let h_f = rect.thumb_h as f64;
+            let top_frac = (vis_top - dest_top) as f64 / h_f;
+            let bot_frac = (vis_bottom - dest_top) as f64 / h_f;
+            Some(RECT {
+                left: base_src.left,
+                top: base_src.top + (top_frac * base_h as f64).round() as i32,
+                right: base_src.right,
+                bottom: base_src.top + (bot_frac * base_h as f64).round() as i32,
+            })
         } else {
-            None
+            Some(base_src)
         };
 
         let dest = RECT {
@@ -838,7 +837,18 @@ impl AppState {
             scroll_offset: self.scroll_offset,
         };
 
-        let sizes: Vec<(i32, i32)> = self.slots.iter().map(|s| s.source_size).collect();
+        let sizes: Vec<(i32, i32)> = self
+            .slots
+            .iter()
+            .map(|s| {
+                let (sw, sh) = s.source_size;
+                let vis = compute_visible_source_rect(s.src_hwnd, sw, sh);
+                (
+                    (vis.right - vis.left).max(1),
+                    (vis.bottom - vis.top).max(1),
+                )
+            })
+            .collect();
         let out = compute_layout(&input, &sizes);
         self.scroll_offset = out.effective_scroll;
         self.max_scroll = out.max_scroll;

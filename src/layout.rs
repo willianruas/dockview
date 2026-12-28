@@ -66,9 +66,14 @@ pub fn compute_layout(input: &LayoutInput, source_sizes: &[(i32, i32)]) -> Layou
     let min_thumb_h = input.min_thumb_h.max(1);
     let container_h = input.container_height.max(1);
     let avail_w = (input.container_width - 2 * padding).max(1);
-    // Keep 1px inner margin on left/right/bottom of the thumbnail inside the slot
-    // so the focus/hover border is never occluded by DWM composition.
-    let inner_border = 1;
+    // Keep 2px inner margin on left/right/bottom (and top when header is hidden)
+    // so the 2px active focus border is never occluded by DWM composition.
+    let inner_border = 2;
+    let top_inset = if slot_header_h > 0 {
+        slot_header_h
+    } else {
+        inner_border
+    };
     let max_thumb_w = (avail_w - 2 * inner_border).max(1);
 
     let ratios: Vec<f64> = source_sizes
@@ -87,7 +92,7 @@ pub fn compute_layout(input: &LayoutInput, source_sizes: &[(i32, i32)]) -> Layou
         .collect();
 
     let fixed_overhead =
-        padding * 2 + (n as i32) * (slot_header_h + inner_border) + ((n as i32) - 1) * gap;
+        padding * 2 + (n as i32) * (top_inset + inner_border) + ((n as i32) - 1) * gap;
     let total_ideal_thumb_h: i32 = ideal_heights.iter().sum();
     let avail_thumb_h = container_h - fixed_overhead;
 
@@ -137,9 +142,9 @@ pub fn compute_layout(input: &LayoutInput, source_sizes: &[(i32, i32)]) -> Layou
     let mut slots = Vec::with_capacity(n);
 
     for (thumb_w, thumb_h) in thumb_dims {
-        let slot_h = slot_header_h + thumb_h + inner_border;
+        let slot_h = top_inset + thumb_h + inner_border;
         let thumb_x = inner_border + ((max_thumb_w - thumb_w) / 2).max(0);
-        let thumb_y = slot_header_h;
+        let thumb_y = top_inset;
 
         slots.push(SlotRect {
             slot_x: padding,
@@ -202,9 +207,9 @@ mod tests {
         assert_eq!(s0.slot_y, 8);
         assert_eq!(s0.slot_w, 244);
         assert_eq!(s0.thumb_y, 22);
-        assert_eq!(s0.thumb_w, 242);
-        // 242 * 9/16 ≈ 136
-        assert!((s0.thumb_h - 136).abs() <= 1);
+        assert_eq!(s0.thumb_w, 240);
+        // 240 * 9/16 = 135
+        assert!((s0.thumb_h - 135).abs() <= 1);
         assert_eq!(s1.slot_y, s0.slot_y + s0.slot_h + 8);
     }
 
