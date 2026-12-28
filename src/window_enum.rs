@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SendMessageTimeoutW,
     SetForegroundWindow, ShowWindow, ASFW_ANY, GCLP_HICON, GCLP_HICONSM, GWL_EXSTYLE, HICON,
-    ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SW_RESTORE, WM_GETICON,
+    ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE, WM_GETICON,
     WS_EX_TOOLWINDOW,
 };
 
@@ -290,6 +290,16 @@ pub fn focus_window(target_hwnd: HWND) -> bool {
         }
 
         ok || GetForegroundWindow() == target_hwnd
+    }
+}
+
+pub fn minimize_window(target_hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindow(target_hwnd).as_bool() {
+            return false;
+        }
+        let _ = ShowWindow(target_hwnd, SW_MINIMIZE);
+        true
     }
 }
 

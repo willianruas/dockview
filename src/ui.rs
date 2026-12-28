@@ -45,8 +45,8 @@ use crate::dwm::{self, DwmThumbnail};
 use crate::layout::{compute_layout, LayoutInput, SlotRect};
 use crate::window_enum::{
     enum_monitors, find_monitor_or_primary, focus_window, foreground_window_raw, get_window_icon,
-    get_window_title, is_window_alive, is_window_minimized, list_eligible_windows, MonitorInfo,
-    WindowInfo,
+    get_window_title, is_window_alive, is_window_minimized, list_eligible_windows, minimize_window,
+    MonitorInfo, WindowInfo,
 };
 
 const WM_TRAYICON: u32 = WM_APP + 101;
@@ -960,6 +960,25 @@ impl AppState {
             return;
         }
         let target_hwnd = HWND(src_raw as *mut core::ffi::c_void);
+        let was_active = self.slots[pos].is_active || foreground_window_raw() == src_raw;
+        let minimized_now = is_window_minimized(src_raw);
+
+        // If the window is already active (in focus) and not minimized, toggle it to minimized.
+        if was_active && !minimized_now {
+            if minimize_window(target_hwnd) {
+                let slot = &mut self.slots[pos];
+                slot.is_minimized = true;
+                slot.is_active = false;
+                unsafe {
+                    let _ = InvalidateRect(slot.slot_hwnd, None, false);
+                }
+                if let Some(slot) = self.slots.get(pos) {
+                    self.update_slot_thumbnail(slot);
+                }
+            }
+            return;
+        }
+
         if focus_window(target_hwnd) {
             let mut changed_indices = Vec::new();
             for (idx, slot) in self.slots.iter_mut().enumerate() {
