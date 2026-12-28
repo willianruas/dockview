@@ -1,0 +1,19 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Logs & temporary files
+*.log
+*.tmp
+config.json.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Local agent configuration (may contain machine-specific paths)
+.agents/
