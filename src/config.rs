@@ -21,6 +21,18 @@ fn default_min_thumb_logical_h() -> i32 {
     DEFAULT_MIN_THUMB_LOGICAL_H
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Pt,
+    En,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DockEdge {
@@ -49,6 +61,10 @@ pub struct DockConfig {
     pub opacity_percent: u8,
     #[serde(default = "default_min_thumb_logical_h")]
     pub min_thumb_logical_h: i32,
+    #[serde(default = "default_true")]
+    pub show_window_titles: bool,
+    #[serde(default)]
+    pub language: Language,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedApp>,
 }
@@ -64,6 +80,8 @@ impl Default for DockConfig {
             always_on_top: false,
             opacity_percent: DEFAULT_OPACITY_PERCENT,
             min_thumb_logical_h: DEFAULT_MIN_THUMB_LOGICAL_H,
+            show_window_titles: true,
+            language: Language::Pt,
             pinned_apps: Vec::new(),
         }
     }
@@ -192,6 +210,8 @@ mod tests {
             always_on_top: true,
             opacity_percent: 92,
             min_thumb_logical_h: 130,
+            show_window_titles: false,
+            language: Language::En,
             pinned_apps: vec![PinnedApp {
                 name: "Notepad".to_string(),
                 path: r"C:\Windows\System32\notepad.exe".to_string(),
@@ -248,6 +268,8 @@ mod tests {
         assert!(!cfg.always_on_top);
         assert_eq!(cfg.opacity_percent, 100);
         assert_eq!(cfg.min_thumb_logical_h, 90);
+        assert!(cfg.show_window_titles);
+        assert_eq!(cfg.language, Language::Pt);
         assert!(cfg.pinned_apps.is_empty());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());

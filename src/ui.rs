@@ -21,7 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, ABN_POSCHANGED, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NOTIFYICONDATAW,
+    NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
@@ -43,10 +43,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::appbar::{AppBarGuard, WM_APPBAR_CALLBACK};
 use crate::config::{
-    config_path, save_config, DockConfig, DockEdge, PinnedApp, DEFAULT_MIN_THUMB_LOGICAL_H,
-    DEFAULT_OPACITY_PERCENT, DEFAULT_WIDTH_LOGICAL_PX,
+    config_path, save_config, DockConfig, DockEdge, Language, PinnedApp,
+    DEFAULT_MIN_THUMB_LOGICAL_H, DEFAULT_OPACITY_PERCENT, DEFAULT_WIDTH_LOGICAL_PX,
 };
 use crate::dwm::{self, DwmThumbnail};
+use crate::i18n::{tr, Strings};
 use crate::layout::{compute_layout, LayoutInput, SlotRect};
 use crate::registry;
 use crate::window_enum::{
@@ -84,6 +85,11 @@ const IDM_TOGGLE_AUTOSTART: usize = 1040;
 const IDM_TOGGLE_EXPLORER_MENU: usize = 1041;
 const IDM_OPEN_CONFIG_DIR: usize = 1042;
 const IDM_RESET_DEFAULTS: usize = 1043;
+const IDM_TOGGLE_TITLES: usize = 1044;
+const IDM_LANG_PT: usize = 1045;
+const IDM_LANG_EN: usize = 1046;
+const IDM_SLOT_REMOVE: usize = 1047;
+const IDM_SLOT_CLOSE_SOURCE: usize = 1048;
 const IDM_MONITOR_BASE: usize = 2000;
 const IDM_PICK_WINDOW_BASE: usize = 3000;
 
@@ -181,14 +187,27 @@ impl Drop for FontSet {
     }
 }
 
+fn append_menu_str(
+    menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
+    flags: windows::Win32::UI::WindowsAndMessaging::MENU_ITEM_FLAGS,
+    id: usize,
+    text: &str,
+) {
+    let wide = to_wide_null(text);
+    unsafe {
+        let _ = AppendMenuW(menu, flags, id, PCWSTR(wide.as_ptr()));
+    }
+}
+
 struct TrayIcon {
     hwnd: HWND,
     added: bool,
     hicon: HICON,
+    tooltip: String,
 }
 
 impl TrayIcon {
-    fn new(hwnd: HWND, hinstance: HINSTANCE) -> Self {
+    fn new(hwnd: HWND, hinstance: HINSTANCE, tooltip: &str) -> Self {
         let hicon = unsafe {
             #[allow(clippy::manual_dangling_ptr)]
             let res_id = PCWSTR(1 as *const u16);
@@ -208,12 +227,13 @@ impl TrayIcon {
             hwnd,
             added: false,
             hicon,
+            tooltip: tooltip.to_string(),
         };
         tray.add();
         tray
     }
 
-    fn add(&mut self) {
+    fn make_nid(&self) -> NOTIFYICONDATAW {
         let mut nid = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
@@ -223,13 +243,26 @@ impl TrayIcon {
             hIcon: self.hicon,
             ..Default::default()
         };
-
-        let tip: Vec<u16> = "DockView — Sidebar Nativa".encode_utf16().collect();
+        let tip: Vec<u16> = self.tooltip.encode_utf16().collect();
         let copy_len = tip.len().min(nid.szTip.len() - 1);
         nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+        nid
+    }
 
+    fn add(&mut self) {
+        let nid = self.make_nid();
         let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &nid).as_bool() };
         self.added = ok;
+    }
+
+    fn update_tooltip(&mut self, tooltip: &str) {
+        self.tooltip = tooltip.to_string();
+        if self.added {
+            let nid = self.make_nid();
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+            }
+        }
     }
 
     fn readd(&mut self) {
@@ -322,6 +355,7 @@ struct AppState {
     app_entries: Vec<AppEntry>,
     app_hover_index: Option<usize>, // usize::MAX represents the "+" add-app tile
     app_menu_target: Option<usize>,
+    slot_menu_target: Option<HWND>,
     dragging_slot_hwnd: Option<HWND>,
     drag_start_y: i32,
     drag_moved: bool,
@@ -339,6 +373,10 @@ struct AppState {
 }
 
 impl AppState {
+    fn s(&self) -> &'static Strings {
+        tr(self.config.language)
+    }
+
     fn physical_width(&self) -> i32 {
         scale_dpi(self.config.width_logical_px, self.current_dpi)
     }
@@ -352,7 +390,11 @@ impl AppState {
     }
 
     fn slot_header_height(&self) -> i32 {
-        scale_dpi(SLOT_HEADER_LOGICAL_H, self.current_dpi)
+        if self.config.show_window_titles {
+            scale_dpi(SLOT_HEADER_LOGICAL_H, self.current_dpi)
+        } else {
+            0
+        }
     }
 
     fn content_x_offset(&self) -> i32 {
@@ -460,6 +502,9 @@ impl AppState {
     }
 
     fn slot_close_rect(&self, slot_hwnd: HWND) -> RECT {
+        if !self.config.show_window_titles {
+            return RECT::default();
+        }
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(slot_hwnd, &mut rc);
@@ -607,8 +652,9 @@ impl AppState {
     }
 
     fn add_pinned_app_dialog(&mut self) {
+        let filter = self.s().file_filter;
         self.menu_open = true;
-        let picked = pick_executable_file(self.hwnd);
+        let picked = pick_executable_file(self.hwnd, filter);
         self.menu_open = false;
 
         let Some(path) = picked else {
@@ -658,13 +704,14 @@ impl AppState {
             return;
         }
         self.app_menu_target = Some(index);
+        let s = self.s();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_APP_OPEN, w!("Abrir"));
+            append_menu_str(menu, MF_STRING, IDM_APP_OPEN, s.app_open);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, IDM_APP_REMOVE, w!("Remover da barra"));
+            append_menu_str(menu, MF_STRING, IDM_APP_REMOVE, s.app_remove);
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -943,6 +990,58 @@ impl AppState {
         }
     }
 
+    fn set_show_window_titles(&mut self, show: bool) {
+        if self.config.show_window_titles != show {
+            self.config.show_window_titles = show;
+            save_config(&self.config);
+            self.relayout_slots();
+        }
+    }
+
+    fn set_language(&mut self, lang: Language) {
+        if self.config.language != lang {
+            self.config.language = lang;
+            save_config(&self.config);
+            self.tray.update_tooltip(tr(lang).tray_tooltip);
+            unsafe {
+                let _ = InvalidateRect(self.header_hwnd, None, true);
+                let _ = InvalidateRect(self.scroll_hwnd, None, true);
+                for slot in &self.slots {
+                    let _ = InvalidateRect(slot.slot_hwnd, None, true);
+                }
+            }
+        }
+    }
+
+    fn show_slot_context_menu(&mut self, slot_hwnd: HWND) {
+        self.slot_menu_target = Some(slot_hwnd);
+        let s = self.s();
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            append_menu_str(menu, MF_STRING, IDM_SLOT_REMOVE, s.slot_remove);
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            append_menu_str(menu, MF_STRING, IDM_SLOT_CLOSE_SOURCE, s.slot_close_source);
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            self.menu_open = true;
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            self.menu_open = false;
+            let _ = DestroyMenu(menu);
+        }
+    }
+
     fn reset_visual_defaults(&mut self) {
         self.config.edge = DockEdge::Right;
         self.config.width_logical_px = DEFAULT_WIDTH_LOGICAL_PX;
@@ -950,6 +1049,7 @@ impl AppState {
         self.config.always_on_top = false;
         self.config.opacity_percent = DEFAULT_OPACITY_PERCENT;
         self.config.min_thumb_logical_h = DEFAULT_MIN_THUMB_LOGICAL_H;
+        self.config.show_window_titles = true;
         self.auto_hidden = false;
         save_config(&self.config);
         self.apply_layout_to_monitor();
@@ -960,6 +1060,7 @@ impl AppState {
     }
 
     fn show_settings_menu(&mut self) {
+        let s = self.s();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
@@ -979,9 +1080,9 @@ impl AppState {
                     } else {
                         MF_UNCHECKED
                     };
-                let _ = AppendMenuW(side_menu, right_flags, IDM_EDGE_RIGHT, w!("Direita"));
-                let _ = AppendMenuW(side_menu, left_flags, IDM_EDGE_LEFT, w!("Esquerda"));
-                let _ = AppendMenuW(menu, MF_POPUP, side_menu.0 as usize, w!("Lado da barra"));
+                append_menu_str(side_menu, right_flags, IDM_EDGE_RIGHT, s.side_right);
+                append_menu_str(side_menu, left_flags, IDM_EDGE_LEFT, s.side_left);
+                append_menu_str(menu, MF_POPUP, side_menu.0 as usize, s.side_bar_menu);
             }
 
             // 2. Monitor submenu
@@ -995,45 +1096,43 @@ impl AppState {
                 for (idx, mon) in monitors.iter().enumerate() {
                     let label = if mon.is_primary {
                         format!(
-                            "Monitor {} (Principal, {}%)",
+                            "Monitor {} ({}, {}%)",
                             idx + 1,
+                            s.monitor_primary_fmt_label,
                             mon.dpi_x * 100 / 96
                         )
                     } else {
                         format!("Monitor {} ({}%)", idx + 1, mon.dpi_x * 100 / 96)
                     };
-                    let wide = to_wide_null(&label);
                     let flags = MF_STRING
                         | if active_device == Some(mon.device_name.as_str()) {
                             MF_CHECKED
                         } else {
                             MF_UNCHECKED
                         };
-                    let _ = AppendMenuW(
-                        mon_menu,
-                        flags,
-                        IDM_MONITOR_BASE + idx,
-                        PCWSTR(wide.as_ptr()),
-                    );
+                    append_menu_str(mon_menu, flags, IDM_MONITOR_BASE + idx, &label);
                 }
-                let _ = AppendMenuW(menu, MF_POPUP, mon_menu.0 as usize, w!("Monitor"));
+                append_menu_str(menu, MF_POPUP, mon_menu.0 as usize, s.monitor_menu);
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
-            // 3. Behavior toggles
+            // 3. Behavior & display toggles
+            let titles_flags = MF_STRING
+                | if self.config.show_window_titles {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            append_menu_str(menu, titles_flags, IDM_TOGGLE_TITLES, s.show_window_titles);
+
             let ah_flags = MF_STRING
                 | if self.config.auto_hide {
                     MF_CHECKED
                 } else {
                     MF_UNCHECKED
                 };
-            let _ = AppendMenuW(
-                menu,
-                ah_flags,
-                IDM_TOGGLE_AUTOHIDE,
-                w!("Esconder automaticamente (hover)"),
-            );
+            append_menu_str(menu, ah_flags, IDM_TOGGLE_AUTOHIDE, s.auto_hide_short);
 
             let top_flags = MF_STRING
                 | if self.config.always_on_top {
@@ -1041,19 +1140,14 @@ impl AppState {
                 } else {
                     MF_UNCHECKED
                 };
-            let _ = AppendMenuW(
-                menu,
-                top_flags,
-                IDM_TOGGLE_TOPMOST,
-                w!("Sempre no topo (Always on Top)"),
-            );
+            append_menu_str(menu, top_flags, IDM_TOGGLE_TOPMOST, s.always_on_top);
 
             // 4. Opacity submenu
             if let Ok(op_menu) = CreatePopupMenu() {
                 for (id, pct, label) in [
-                    (IDM_OPACITY_100, 100u8, w!("100% (Sólido)")),
-                    (IDM_OPACITY_92, 92u8, w!("92% (Sutil)")),
-                    (IDM_OPACITY_82, 82u8, w!("82% (Translúcido)")),
+                    (IDM_OPACITY_100, 100u8, s.opacity_100),
+                    (IDM_OPACITY_92, 92u8, s.opacity_92),
+                    (IDM_OPACITY_82, 82u8, s.opacity_82),
                 ] {
                     let flags = MF_STRING
                         | if self.config.opacity_percent == pct {
@@ -1061,17 +1155,17 @@ impl AppState {
                         } else {
                             MF_UNCHECKED
                         };
-                    let _ = AppendMenuW(op_menu, flags, id, label);
+                    append_menu_str(op_menu, flags, id, label);
                 }
-                let _ = AppendMenuW(menu, MF_POPUP, op_menu.0 as usize, w!("Opacidade da barra"));
+                append_menu_str(menu, MF_POPUP, op_menu.0 as usize, s.opacity_menu);
             }
 
             // 5. Thumbnail density submenu
             if let Ok(th_menu) = CreatePopupMenu() {
                 for (id, h, label) in [
-                    (IDM_THUMB_90, 90i32, w!("Compacto (90px)")),
-                    (IDM_THUMB_130, 130i32, w!("Confortável (130px)")),
-                    (IDM_THUMB_180, 180i32, w!("Grande (180px)")),
+                    (IDM_THUMB_90, 90i32, s.thumb_90),
+                    (IDM_THUMB_130, 130i32, s.thumb_130),
+                    (IDM_THUMB_180, 180i32, s.thumb_180),
                 ] {
                     let flags = MF_STRING
                         | if self.config.min_thumb_logical_h == h {
@@ -1079,30 +1173,44 @@ impl AppState {
                         } else {
                             MF_UNCHECKED
                         };
-                    let _ = AppendMenuW(th_menu, flags, id, label);
+                    append_menu_str(th_menu, flags, id, label);
                 }
-                let _ = AppendMenuW(
-                    menu,
-                    MF_POPUP,
-                    th_menu.0 as usize,
-                    w!("Tamanho mínimo das miniaturas"),
-                );
+                append_menu_str(menu, MF_POPUP, th_menu.0 as usize, s.thumb_size_menu);
+            }
+
+            // 6. Language submenu
+            if let Ok(lang_menu) = CreatePopupMenu() {
+                let pt_flags = MF_STRING
+                    | if self.config.language == Language::Pt {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    };
+                let en_flags = MF_STRING
+                    | if self.config.language == Language::En {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    };
+                append_menu_str(lang_menu, pt_flags, IDM_LANG_PT, s.lang_pt);
+                append_menu_str(lang_menu, en_flags, IDM_LANG_EN, s.lang_en);
+                append_menu_str(menu, MF_POPUP, lang_menu.0 as usize, s.language_menu);
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
-            // 6. Windows integration (HKCU, zero admin)
+            // 7. Windows integration (HKCU, zero admin)
             let autostart_flags = MF_STRING
                 | if registry::is_autostart_enabled() {
                     MF_CHECKED
                 } else {
                     MF_UNCHECKED
                 };
-            let _ = AppendMenuW(
+            append_menu_str(
                 menu,
                 autostart_flags,
                 IDM_TOGGLE_AUTOSTART,
-                w!("Iniciar com o Windows"),
+                s.start_with_windows,
             );
 
             let explorer_flags = MF_STRING
@@ -1111,28 +1219,18 @@ impl AppState {
                 } else {
                     MF_UNCHECKED
                 };
-            let _ = AppendMenuW(
+            append_menu_str(
                 menu,
                 explorer_flags,
                 IDM_TOGGLE_EXPLORER_MENU,
-                w!("Adicionar ao menu do Windows Explorer"),
+                s.add_explorer_menu,
             );
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
-            // 7. Utility actions
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                IDM_OPEN_CONFIG_DIR,
-                w!("Abrir pasta de configuração"),
-            );
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                IDM_RESET_DEFAULTS,
-                w!("Restaurar padrões visuais"),
-            );
+            // 8. Utility actions
+            append_menu_str(menu, MF_STRING, IDM_OPEN_CONFIG_DIR, s.open_config_dir);
+            append_menu_str(menu, MF_STRING, IDM_RESET_DEFAULTS, s.reset_defaults);
 
             let gear_rc = self.header_settings_rect();
             let mut pt = POINT {
@@ -1551,6 +1649,7 @@ impl AppState {
     fn show_window_picker(&mut self, screen_pt: POINT) {
         let windows = list_eligible_windows(self.hwnd);
         self.picker_menu_cache = windows.clone();
+        let s = self.s();
 
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
@@ -1558,26 +1657,11 @@ impl AppState {
             };
 
             if windows.is_empty() {
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING | MF_GRAYED,
-                    0,
-                    w!("Nenhuma janela elegível aberta"),
-                );
+                append_menu_str(menu, MF_STRING | MF_GRAYED, 0, s.no_eligible_windows);
             } else {
-                let _ = AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    IDM_ADD_ALL_WINDOWS,
-                    w!("+ Adicionar todas as janelas"),
-                );
+                append_menu_str(menu, MF_STRING, IDM_ADD_ALL_WINDOWS, s.add_all_windows);
                 if !self.slots.is_empty() {
-                    let _ = AppendMenuW(
-                        menu,
-                        MF_STRING,
-                        IDM_CLEAR_ALL_WINDOWS,
-                        w!("Limpar todas as miniaturas"),
-                    );
+                    append_menu_str(menu, MF_STRING, IDM_CLEAR_ALL_WINDOWS, s.clear_all_windows);
                 }
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
@@ -1657,17 +1741,18 @@ impl AppState {
     }
 
     fn show_tray_menu(&mut self) {
+        let s = self.s();
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
 
             let toggle_text = if self.visible {
-                w!("Ocultar Sidebar")
+                s.hide_sidebar
             } else {
-                w!("Mostrar Sidebar")
+                s.show_sidebar
             };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_TOGGLE_VISIBLE, toggle_text);
+            append_menu_str(menu, MF_STRING, IDM_TOGGLE_VISIBLE, toggle_text);
 
             let ah_flags = MF_STRING
                 | if self.config.auto_hide {
@@ -1675,12 +1760,7 @@ impl AppState {
                 } else {
                     MF_UNCHECKED
                 };
-            let _ = AppendMenuW(
-                menu,
-                ah_flags,
-                IDM_TOGGLE_AUTOHIDE,
-                w!("Esconder automaticamente (exibir no hover)"),
-            );
+            append_menu_str(menu, ah_flags, IDM_TOGGLE_AUTOHIDE, s.auto_hide_tray);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
             if let Ok(side_menu) = CreatePopupMenu() {
@@ -1696,9 +1776,9 @@ impl AppState {
                     } else {
                         MF_UNCHECKED
                     };
-                let _ = AppendMenuW(side_menu, right_flags, IDM_EDGE_RIGHT, w!("Direita"));
-                let _ = AppendMenuW(side_menu, left_flags, IDM_EDGE_LEFT, w!("Esquerda"));
-                let _ = AppendMenuW(menu, MF_POPUP, side_menu.0 as usize, w!("Lado"));
+                append_menu_str(side_menu, right_flags, IDM_EDGE_RIGHT, s.side_right);
+                append_menu_str(side_menu, left_flags, IDM_EDGE_LEFT, s.side_left);
+                append_menu_str(menu, MF_POPUP, side_menu.0 as usize, s.side_menu);
             }
 
             let monitors = enum_monitors();
@@ -1712,32 +1792,27 @@ impl AppState {
                 for (idx, mon) in monitors.iter().enumerate() {
                     let label = if mon.is_primary {
                         format!(
-                            "Monitor {} (Principal, {}%)",
+                            "Monitor {} ({}, {}%)",
                             idx + 1,
+                            s.monitor_primary_fmt_label,
                             mon.dpi_x * 100 / 96
                         )
                     } else {
                         format!("Monitor {} ({}%)", idx + 1, mon.dpi_x * 100 / 96)
                     };
-                    let wide = to_wide_null(&label);
                     let flags = MF_STRING
                         | if active_device == Some(mon.device_name.as_str()) {
                             MF_CHECKED
                         } else {
                             MF_UNCHECKED
                         };
-                    let _ = AppendMenuW(
-                        mon_menu,
-                        flags,
-                        IDM_MONITOR_BASE + idx,
-                        PCWSTR(wide.as_ptr()),
-                    );
+                    append_menu_str(mon_menu, flags, IDM_MONITOR_BASE + idx, &label);
                 }
-                let _ = AppendMenuW(menu, MF_POPUP, mon_menu.0 as usize, w!("Monitor"));
+                append_menu_str(menu, MF_POPUP, mon_menu.0 as usize, s.monitor_menu);
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, IDM_EXIT, w!("Sair"));
+            append_menu_str(menu, MF_STRING, IDM_EXIT, s.exit_app);
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -2117,7 +2192,7 @@ unsafe extern "system" fn scroll_wnd_proc(
                         right: (rc.right - pad).max(pad),
                         bottom: (btn_rc.top - scale_dpi(8, state.current_dpi)).max(0),
                     };
-                    let mut line1 = to_wide("Nenhuma janela fixada");
+                    let mut line1 = to_wide(state.s().empty_title);
                     let _ = DrawTextW(
                         hdc,
                         &mut line1,
@@ -2161,7 +2236,7 @@ unsafe extern "system" fn scroll_wnd_proc(
                 let old_font = SelectObject(hdc, state.fonts.body);
                 SetTextColor(hdc, COLOR_TEXT_PRIMARY);
                 let mut text_rc = btn_rc;
-                let mut btn_text = to_wide("+  Adicionar janela");
+                let mut btn_text = to_wide(state.s().add_window_btn);
                 let _ = DrawTextW(
                     hdc,
                     &mut btn_text,
@@ -2286,112 +2361,117 @@ unsafe extern "system" fn slot_wnd_proc(
                     let _ = DeleteObject(brush);
                     let _ = DeleteObject(pen);
 
-                    let hdr_inset = if slot.is_active { 2 } else { 1 };
-                    let hdr_rc = RECT {
-                        left: hdr_inset,
-                        top: hdr_inset,
-                        right: (rc.right - hdr_inset).max(hdr_inset),
-                        bottom: hdr_h,
-                    };
-                    let hdr_bg = CreateSolidBrush(if slot.hovered {
-                        COLOR_BG_SLOT_HOVER
-                    } else {
-                        COLOR_BG_HEADER
-                    });
-                    FillRect(hdc, &hdr_rc, hdr_bg);
-                    let _ = DeleteObject(hdr_bg);
-
-                    let mut text_left = scale_dpi(6, state.current_dpi);
-                    if let Some(icon) = slot.icon {
-                        let ico_size = scale_dpi(14, state.current_dpi);
-                        let ico_y = ((hdr_h - ico_size) / 2).max(1);
-                        let _ = DrawIconEx(
-                            hdc,
-                            text_left,
-                            ico_y,
-                            icon,
-                            ico_size,
-                            ico_size,
-                            0,
-                            None,
-                            DI_NORMAL,
-                        );
-                        text_left += ico_size + scale_dpi(5, state.current_dpi);
-                    }
-
-                    let close_rc = state.slot_close_rect(hwnd);
-                    if slot.close_hovered {
-                        let danger_bg = CreateSolidBrush(COLOR_DANGER_HOVER);
-                        let fill_rc = RECT {
-                            left: close_rc.left,
+                    if hdr_h > 0 {
+                        let hdr_inset = if slot.is_active { 2 } else { 1 };
+                        let hdr_rc = RECT {
+                            left: hdr_inset,
                             top: hdr_inset,
-                            right: (close_rc.right - hdr_inset).max(close_rc.left),
+                            right: (rc.right - hdr_inset).max(hdr_inset),
                             bottom: hdr_h,
                         };
-                        FillRect(hdc, &fill_rc, danger_bg);
-                        let _ = DeleteObject(danger_bg);
-                    }
+                        let hdr_bg = CreateSolidBrush(if slot.hovered {
+                            COLOR_BG_SLOT_HOVER
+                        } else {
+                            COLOR_BG_HEADER
+                        });
+                        FillRect(hdc, &hdr_rc, hdr_bg);
+                        let _ = DeleteObject(hdr_bg);
 
-                    SetBkMode(hdc, TRANSPARENT);
-                    let old_font = SelectObject(hdc, state.fonts.small);
+                        let mut text_left = scale_dpi(6, state.current_dpi);
+                        if let Some(icon) = slot.icon {
+                            let ico_size = scale_dpi(14, state.current_dpi);
+                            let ico_y = ((hdr_h - ico_size) / 2).max(1);
+                            let _ = DrawIconEx(
+                                hdc,
+                                text_left,
+                                ico_y,
+                                icon,
+                                ico_size,
+                                ico_size,
+                                0,
+                                None,
+                                DI_NORMAL,
+                            );
+                            text_left += ico_size + scale_dpi(5, state.current_dpi);
+                        }
 
-                    let mut title_right =
-                        (close_rc.left - scale_dpi(4, state.current_dpi)).max(text_left);
-                    if slot.is_minimized {
-                        let badge_w = scale_dpi(62, state.current_dpi);
-                        let badge_left = (close_rc.left - badge_w - scale_dpi(2, state.current_dpi))
+                        let close_rc = state.slot_close_rect(hwnd);
+                        if slot.close_hovered {
+                            let danger_bg = CreateSolidBrush(COLOR_DANGER_HOVER);
+                            let fill_rc = RECT {
+                                left: close_rc.left,
+                                top: hdr_inset,
+                                right: (close_rc.right - hdr_inset).max(close_rc.left),
+                                bottom: hdr_h,
+                            };
+                            FillRect(hdc, &fill_rc, danger_bg);
+                            let _ = DeleteObject(danger_bg);
+                        }
+
+                        SetBkMode(hdc, TRANSPARENT);
+                        let old_font = SelectObject(hdc, state.fonts.small);
+
+                        let mut title_right =
+                            (close_rc.left - scale_dpi(4, state.current_dpi)).max(text_left);
+                        if slot.is_minimized {
+                            let badge_w = scale_dpi(62, state.current_dpi);
+                            let badge_left = (close_rc.left
+                                - badge_w
+                                - scale_dpi(2, state.current_dpi))
                             .max(text_left);
-                        let mut badge_rc = RECT {
-                            left: badge_left,
+                            let mut badge_rc = RECT {
+                                left: badge_left,
+                                top: 0,
+                                right: (close_rc.left - scale_dpi(2, state.current_dpi))
+                                    .max(badge_left),
+                                bottom: hdr_h,
+                            };
+                            SetTextColor(hdc, COLOR_TEXT_MUTED);
+                            let mut badge_text = to_wide(state.s().minimized_badge);
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut badge_text,
+                                &mut badge_rc,
+                                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                            );
+                            title_right =
+                                (badge_left - scale_dpi(4, state.current_dpi)).max(text_left);
+                        }
+
+                        SetTextColor(hdc, COLOR_TEXT_PRIMARY);
+                        let mut title_rc = RECT {
+                            left: text_left,
                             top: 0,
-                            right: (close_rc.left - scale_dpi(2, state.current_dpi)).max(badge_left),
+                            right: title_right,
                             bottom: hdr_h,
                         };
-                        SetTextColor(hdc, COLOR_TEXT_MUTED);
-                        let mut badge_text = to_wide("Minimizada");
+                        let mut wide_title = to_wide(&slot.title);
                         let _ = DrawTextW(
                             hdc,
-                            &mut badge_text,
-                            &mut badge_rc,
-                            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                            &mut wide_title,
+                            &mut title_rc,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
                         );
-                        title_right =
-                            (badge_left - scale_dpi(4, state.current_dpi)).max(text_left);
+
+                        SetTextColor(
+                            hdc,
+                            if slot.close_hovered || slot.hovered {
+                                COLOR_TEXT_PRIMARY
+                            } else {
+                                COLOR_TEXT_MUTED
+                            },
+                        );
+                        let mut close_text_rc = close_rc;
+                        let mut close_glyph = to_wide("\u{00D7}");
+                        let _ = DrawTextW(
+                            hdc,
+                            &mut close_glyph,
+                            &mut close_text_rc,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                        );
+
+                        SelectObject(hdc, old_font);
                     }
-
-                    SetTextColor(hdc, COLOR_TEXT_PRIMARY);
-                    let mut title_rc = RECT {
-                        left: text_left,
-                        top: 0,
-                        right: title_right,
-                        bottom: hdr_h,
-                    };
-                    let mut wide_title = to_wide(&slot.title);
-                    let _ = DrawTextW(
-                        hdc,
-                        &mut wide_title,
-                        &mut title_rc,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-                    );
-
-                    SetTextColor(
-                        hdc,
-                        if slot.close_hovered || slot.hovered {
-                            COLOR_TEXT_PRIMARY
-                        } else {
-                            COLOR_TEXT_MUTED
-                        },
-                    );
-                    let mut close_text_rc = close_rc;
-                    let mut close_glyph = to_wide("\u{00D7}");
-                    let _ = DrawTextW(
-                        hdc,
-                        &mut close_glyph,
-                        &mut close_text_rc,
-                        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                    );
-
-                    SelectObject(hdc, old_font);
                 }
             }
 
@@ -2491,6 +2571,12 @@ unsafe extern "system" fn slot_wnd_proc(
         WM_MBUTTONUP => {
             if let Some(state) = get_state(main_hwnd) {
                 state.close_slot_source_by_hwnd(hwnd);
+            }
+            return LRESULT(0);
+        }
+        WM_RBUTTONUP => {
+            if let Some(state) = get_state(main_hwnd) {
+                state.show_slot_context_menu(hwnd);
             }
             return LRESULT(0);
         }
@@ -2860,6 +2946,22 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     IDM_OPEN_CONFIG_DIR => state.open_config_folder(),
                     IDM_RESET_DEFAULTS => state.reset_visual_defaults(),
+                    IDM_TOGGLE_TITLES => {
+                        let next = !state.config.show_window_titles;
+                        state.set_show_window_titles(next);
+                    }
+                    IDM_LANG_PT => state.set_language(Language::Pt),
+                    IDM_LANG_EN => state.set_language(Language::En),
+                    IDM_SLOT_REMOVE => {
+                        if let Some(sh) = state.slot_menu_target.take() {
+                            state.remove_slot_by_hwnd(sh);
+                        }
+                    }
+                    IDM_SLOT_CLOSE_SOURCE => {
+                        if let Some(sh) = state.slot_menu_target.take() {
+                            state.close_slot_source_by_hwnd(sh);
+                        }
+                    }
                     IDM_EXIT => {
                         state.cleanup();
                         let _ = DestroyWindow(hwnd);
@@ -3013,7 +3115,7 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
 
         let wm_taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
         let appbar = AppBarGuard::new(hwnd, config.edge);
-        let tray = TrayIcon::new(hwnd, hinstance);
+        let tray = TrayIcon::new(hwnd, hinstance, tr(config.language).tray_tooltip);
 
         let app_entries: Vec<AppEntry> = config
             .pinned_apps
@@ -3046,6 +3148,7 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
             app_entries,
             app_hover_index: None,
             app_menu_target: None,
+            slot_menu_target: None,
             dragging_slot_hwnd: None,
             drag_start_y: 0,
             drag_moved: false,

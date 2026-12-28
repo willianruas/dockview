@@ -358,12 +358,10 @@ pub fn extract_file_icon(path: &str) -> Option<HICON> {
 }
 
 /// Opens a native Windows file picker filtered to executables and shortcuts.
-pub fn pick_executable_file(owner: HWND) -> Option<String> {
+pub fn pick_executable_file(owner: HWND, filter_str: &str) -> Option<String> {
     let mut file_buf = vec![0u16; 1024];
     // Double-null terminated filter string.
-    let filter: Vec<u16> = "Aplicativos (*.exe;*.lnk)\0*.exe;*.lnk\0Todos os arquivos (*.*)\0*.*\0\0"
-        .encode_utf16()
-        .collect();
+    let filter: Vec<u16> = filter_str.encode_utf16().collect();
 
     let mut ofn = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,

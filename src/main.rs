@@ -3,6 +3,7 @@
 mod appbar;
 mod config;
 mod dwm;
+mod i18n;
 mod layout;
 mod registry;
 mod ui;
