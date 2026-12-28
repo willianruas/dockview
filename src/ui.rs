@@ -27,22 +27,28 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, DrawIconEx, GetClientRect, GetCursorPos, GetMessageW,
     GetParent, GetWindowLongPtrW, GetWindowRect, KillTimer, LoadCursorW, LoadImageW,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CREATESTRUCTW,
-    CS_HREDRAW, CS_VREDRAW, DI_NORMAL, GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST,
-    IDC_ARROW, IDC_HAND, IDC_SIZEWE, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_CHECKED, MF_GRAYED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_LEFTALIGN,
-    TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE,
-    WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, DI_NORMAL,
+    GWLP_USERDATA, HICON, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_SIZEWE,
+    IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LWA_ALPHA, MF_CHECKED, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_CENTERALIGN,
+    TPM_LEFTALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN, WM_APP, WM_CAPTURECHANGED,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_PAINT, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::appbar::{AppBarGuard, WM_APPBAR_CALLBACK};
-use crate::config::{save_config, DockConfig, DockEdge, PinnedApp};
+use crate::config::{
+    config_path, save_config, DockConfig, DockEdge, PinnedApp, DEFAULT_MIN_THUMB_LOGICAL_H,
+    DEFAULT_OPACITY_PERCENT, DEFAULT_WIDTH_LOGICAL_PX,
+};
 use crate::dwm::{self, DwmThumbnail};
 use crate::layout::{compute_layout, LayoutInput, SlotRect};
+use crate::registry;
 use crate::window_enum::{
     close_window, enum_monitors, extract_file_icon, find_monitor_or_primary, focus_window,
     foreground_window_raw, get_window_icon, get_window_title, is_window_alive, is_window_minimized,
@@ -67,6 +73,17 @@ const IDM_ADD_ALL_WINDOWS: usize = 1010;
 const IDM_CLEAR_ALL_WINDOWS: usize = 1011;
 const IDM_APP_OPEN: usize = 1020;
 const IDM_APP_REMOVE: usize = 1021;
+const IDM_TOGGLE_TOPMOST: usize = 1030;
+const IDM_OPACITY_100: usize = 1031;
+const IDM_OPACITY_92: usize = 1032;
+const IDM_OPACITY_82: usize = 1033;
+const IDM_THUMB_90: usize = 1034;
+const IDM_THUMB_130: usize = 1035;
+const IDM_THUMB_180: usize = 1036;
+const IDM_TOGGLE_AUTOSTART: usize = 1040;
+const IDM_TOGGLE_EXPLORER_MENU: usize = 1041;
+const IDM_OPEN_CONFIG_DIR: usize = 1042;
+const IDM_RESET_DEFAULTS: usize = 1043;
 const IDM_MONITOR_BASE: usize = 2000;
 const IDM_PICK_WINDOW_BASE: usize = 3000;
 
@@ -75,7 +92,6 @@ const SPLITTER_LOGICAL_W: i32 = 6;
 const PADDING_LOGICAL: i32 = 8;
 const GAP_LOGICAL: i32 = 8;
 const SLOT_HEADER_LOGICAL_H: i32 = 22;
-const MIN_THUMB_LOGICAL_H: i32 = 90;
 const SCROLL_STEP_LOGICAL: i32 = 48;
 const ADD_BTN_LOGICAL_W: i32 = 168;
 const ADD_BTN_LOGICAL_H: i32 = 34;
@@ -314,6 +330,7 @@ struct AppState {
     wm_taskbar_created: u32,
     close_btn_hovered: bool,
     autohide_btn_hovered: bool,
+    settings_btn_hovered: bool,
     add_btn_hovered: bool,
     splitter_hovered: bool,
     splitter_dragging: bool,
@@ -397,6 +414,18 @@ impl AppState {
             top: 0,
             right: close_rc.left,
             bottom: close_rc.bottom,
+        }
+    }
+
+    /// Settings gear ("⚙") button rectangle placed immediately left of the auto-hide button.
+    fn header_settings_rect(&self) -> RECT {
+        let ah_rc = self.header_autohide_rect();
+        let btn_w = scale_dpi(30, self.current_dpi);
+        RECT {
+            left: (ah_rc.left - btn_w).max(0),
+            top: 0,
+            right: ah_rc.left,
+            bottom: ah_rc.bottom,
         }
     }
 
@@ -753,7 +782,7 @@ impl AppState {
             padding: scale_dpi(PADDING_LOGICAL, self.current_dpi),
             gap: scale_dpi(GAP_LOGICAL, self.current_dpi),
             slot_header_h: self.slot_header_height(),
-            min_thumb_h: scale_dpi(MIN_THUMB_LOGICAL_H, self.current_dpi),
+            min_thumb_h: scale_dpi(self.config.min_thumb_logical_h, self.current_dpi),
             scroll_offset: self.scroll_offset,
         };
 
@@ -816,6 +845,33 @@ impl AppState {
         }
     }
 
+    fn apply_opacity(&self) {
+        let alpha = ((self.config.opacity_percent.clamp(60, 100) as u32) * 255 / 100) as u8;
+        unsafe {
+            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
+
+    fn apply_zorder_and_opacity(&self) {
+        self.apply_opacity();
+        let insert_after = if self.config.auto_hide || self.config.always_on_top {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     fn apply_layout_to_monitor(&mut self) {
         let Some(mon) = find_monitor_or_primary(self.config.monitor_device.as_deref()) else {
             return;
@@ -846,24 +902,258 @@ impl AppState {
             self.position_window_autohide(mon_rect, w);
         } else {
             self.auto_hidden = false;
-            unsafe {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                        | SWP_NOACTIVATE,
-                );
-            }
             self.appbar.set_edge(self.config.edge, mon_rect, width_px);
         }
 
+        self.apply_zorder_and_opacity();
         self.layout_children();
         self.restart_timer();
+    }
+
+    fn set_always_on_top(&mut self, enabled: bool) {
+        if self.config.always_on_top != enabled {
+            self.config.always_on_top = enabled;
+            save_config(&self.config);
+            self.apply_zorder_and_opacity();
+        }
+    }
+
+    fn set_opacity_percent(&mut self, percent: u8) {
+        let clamped = percent.clamp(60, 100);
+        if self.config.opacity_percent != clamped {
+            self.config.opacity_percent = clamped;
+            save_config(&self.config);
+            self.apply_opacity();
+        }
+    }
+
+    fn set_min_thumb_logical_h(&mut self, h: i32) {
+        let clamped = h.clamp(60, 260);
+        if self.config.min_thumb_logical_h != clamped {
+            self.config.min_thumb_logical_h = clamped;
+            save_config(&self.config);
+            self.relayout_slots();
+        }
+    }
+
+    fn open_config_folder(&self) {
+        if let Some(dir) = config_path().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
+            let _ = std::fs::create_dir_all(&dir);
+            launch_app(&dir.to_string_lossy());
+        }
+    }
+
+    fn reset_visual_defaults(&mut self) {
+        self.config.edge = DockEdge::Right;
+        self.config.width_logical_px = DEFAULT_WIDTH_LOGICAL_PX;
+        self.config.auto_hide = false;
+        self.config.always_on_top = false;
+        self.config.opacity_percent = DEFAULT_OPACITY_PERCENT;
+        self.config.min_thumb_logical_h = DEFAULT_MIN_THUMB_LOGICAL_H;
+        self.auto_hidden = false;
+        save_config(&self.config);
+        self.apply_layout_to_monitor();
+        unsafe {
+            let _ = InvalidateRect(self.hwnd, None, true);
+            let _ = InvalidateRect(self.header_hwnd, None, true);
+        }
+    }
+
+    fn show_settings_menu(&mut self) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+
+            // 1. Side submenu
+            if let Ok(side_menu) = CreatePopupMenu() {
+                let right_flags = MF_STRING
+                    | if self.config.edge == DockEdge::Right {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    };
+                let left_flags = MF_STRING
+                    | if self.config.edge == DockEdge::Left {
+                        MF_CHECKED
+                    } else {
+                        MF_UNCHECKED
+                    };
+                let _ = AppendMenuW(side_menu, right_flags, IDM_EDGE_RIGHT, w!("Direita"));
+                let _ = AppendMenuW(side_menu, left_flags, IDM_EDGE_LEFT, w!("Esquerda"));
+                let _ = AppendMenuW(menu, MF_POPUP, side_menu.0 as usize, w!("Lado da barra"));
+            }
+
+            // 2. Monitor submenu
+            let monitors = enum_monitors();
+            self.monitors_menu_cache = monitors.iter().map(|m| m.device_name.clone()).collect();
+            let active_device = self
+                .current_monitor
+                .as_ref()
+                .map(|m| m.device_name.as_str());
+            if let Ok(mon_menu) = CreatePopupMenu() {
+                for (idx, mon) in monitors.iter().enumerate() {
+                    let label = if mon.is_primary {
+                        format!(
+                            "Monitor {} (Principal, {}%)",
+                            idx + 1,
+                            mon.dpi_x * 100 / 96
+                        )
+                    } else {
+                        format!("Monitor {} ({}%)", idx + 1, mon.dpi_x * 100 / 96)
+                    };
+                    let wide = to_wide_null(&label);
+                    let flags = MF_STRING
+                        | if active_device == Some(mon.device_name.as_str()) {
+                            MF_CHECKED
+                        } else {
+                            MF_UNCHECKED
+                        };
+                    let _ = AppendMenuW(
+                        mon_menu,
+                        flags,
+                        IDM_MONITOR_BASE + idx,
+                        PCWSTR(wide.as_ptr()),
+                    );
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, mon_menu.0 as usize, w!("Monitor"));
+            }
+
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
+            // 3. Behavior toggles
+            let ah_flags = MF_STRING
+                | if self.config.auto_hide {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                ah_flags,
+                IDM_TOGGLE_AUTOHIDE,
+                w!("Esconder automaticamente (hover)"),
+            );
+
+            let top_flags = MF_STRING
+                | if self.config.always_on_top {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                top_flags,
+                IDM_TOGGLE_TOPMOST,
+                w!("Sempre no topo (Always on Top)"),
+            );
+
+            // 4. Opacity submenu
+            if let Ok(op_menu) = CreatePopupMenu() {
+                for (id, pct, label) in [
+                    (IDM_OPACITY_100, 100u8, w!("100% (Sólido)")),
+                    (IDM_OPACITY_92, 92u8, w!("92% (Sutil)")),
+                    (IDM_OPACITY_82, 82u8, w!("82% (Translúcido)")),
+                ] {
+                    let flags = MF_STRING
+                        | if self.config.opacity_percent == pct {
+                            MF_CHECKED
+                        } else {
+                            MF_UNCHECKED
+                        };
+                    let _ = AppendMenuW(op_menu, flags, id, label);
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, op_menu.0 as usize, w!("Opacidade da barra"));
+            }
+
+            // 5. Thumbnail density submenu
+            if let Ok(th_menu) = CreatePopupMenu() {
+                for (id, h, label) in [
+                    (IDM_THUMB_90, 90i32, w!("Compacto (90px)")),
+                    (IDM_THUMB_130, 130i32, w!("Confortável (130px)")),
+                    (IDM_THUMB_180, 180i32, w!("Grande (180px)")),
+                ] {
+                    let flags = MF_STRING
+                        | if self.config.min_thumb_logical_h == h {
+                            MF_CHECKED
+                        } else {
+                            MF_UNCHECKED
+                        };
+                    let _ = AppendMenuW(th_menu, flags, id, label);
+                }
+                let _ = AppendMenuW(
+                    menu,
+                    MF_POPUP,
+                    th_menu.0 as usize,
+                    w!("Tamanho mínimo das miniaturas"),
+                );
+            }
+
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
+            // 6. Windows integration (HKCU, zero admin)
+            let autostart_flags = MF_STRING
+                | if registry::is_autostart_enabled() {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                autostart_flags,
+                IDM_TOGGLE_AUTOSTART,
+                w!("Iniciar com o Windows"),
+            );
+
+            let explorer_flags = MF_STRING
+                | if registry::is_explorer_menu_enabled() {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+            let _ = AppendMenuW(
+                menu,
+                explorer_flags,
+                IDM_TOGGLE_EXPLORER_MENU,
+                w!("Adicionar ao menu do Windows Explorer"),
+            );
+
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+
+            // 7. Utility actions
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_OPEN_CONFIG_DIR,
+                w!("Abrir pasta de configuração"),
+            );
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                IDM_RESET_DEFAULTS,
+                w!("Restaurar padrões visuais"),
+            );
+
+            let gear_rc = self.header_settings_rect();
+            let mut pt = POINT {
+                x: gear_rc.right,
+                y: gear_rc.bottom + 2,
+            };
+            let _ = ClientToScreen(self.header_hwnd, &mut pt);
+            self.menu_open = true;
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            self.menu_open = false;
+            let _ = DestroyMenu(menu);
+        }
     }
 
     fn set_auto_hide(&mut self, enabled: bool) {
@@ -1533,6 +1823,7 @@ unsafe extern "system" fn header_wnd_proc(
 
                 let close_rc = state.header_close_rect();
                 let ah_rc = state.header_autohide_rect();
+                let gear_rc = state.header_settings_rect();
 
                 // Title "DockView (N)"
                 SetTextColor(hdc, COLOR_TEXT_PRIMARY);
@@ -1540,7 +1831,7 @@ unsafe extern "system" fn header_wnd_proc(
                 let mut title_rc = RECT {
                     left: pad_l,
                     top: 0,
-                    right: (ah_rc.left - scale_dpi(6, state.current_dpi)).max(pad_l),
+                    right: (gear_rc.left - scale_dpi(6, state.current_dpi)).max(pad_l),
                     bottom: rc.bottom,
                 };
                 let label = format!("DockView  ({})", state.slots.len());
@@ -1550,6 +1841,29 @@ unsafe extern "system" fn header_wnd_proc(
                     &mut wide,
                     &mut title_rc,
                     DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
+                );
+
+                // Settings gear button ("⚙", left of auto-hide)
+                if state.settings_btn_hovered {
+                    let hover_bg = CreateSolidBrush(COLOR_BORDER_SUBTLE);
+                    FillRect(hdc, &gear_rc, hover_bg);
+                    let _ = DeleteObject(hover_bg);
+                }
+                SetTextColor(
+                    hdc,
+                    if state.settings_btn_hovered {
+                        COLOR_TEXT_PRIMARY
+                    } else {
+                        COLOR_TEXT_MUTED
+                    },
+                );
+                let mut gear_text = to_wide("\u{2699}");
+                let mut gear_draw = gear_rc;
+                let _ = DrawTextW(
+                    hdc,
+                    &mut gear_text,
+                    &mut gear_draw,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
                 );
 
                 // Auto-hide toggle button (next to close)
@@ -1615,9 +1929,14 @@ unsafe extern "system" fn header_wnd_proc(
                 let y = lparam_y(lparam);
                 let over_close = point_in_rect(state.header_close_rect(), x, y);
                 let over_ah = point_in_rect(state.header_autohide_rect(), x, y);
-                if over_close != state.close_btn_hovered || over_ah != state.autohide_btn_hovered {
+                let over_gear = point_in_rect(state.header_settings_rect(), x, y);
+                if over_close != state.close_btn_hovered
+                    || over_ah != state.autohide_btn_hovered
+                    || over_gear != state.settings_btn_hovered
+                {
                     state.close_btn_hovered = over_close;
                     state.autohide_btn_hovered = over_ah;
+                    state.settings_btn_hovered = over_gear;
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                         dwFlags: TME_LEAVE,
@@ -1632,9 +1951,13 @@ unsafe extern "system" fn header_wnd_proc(
         }
         WM_MOUSELEAVE => {
             if let Some(state) = get_state(parent) {
-                if state.close_btn_hovered || state.autohide_btn_hovered {
+                if state.close_btn_hovered
+                    || state.autohide_btn_hovered
+                    || state.settings_btn_hovered
+                {
                     state.close_btn_hovered = false;
                     state.autohide_btn_hovered = false;
+                    state.settings_btn_hovered = false;
                     let _ = InvalidateRect(hwnd, None, false);
                 }
             }
@@ -1650,6 +1973,8 @@ unsafe extern "system" fn header_wnd_proc(
                 } else if point_in_rect(state.header_autohide_rect(), x, y) {
                     let next = !state.config.auto_hide;
                     state.set_auto_hide(next);
+                } else if point_in_rect(state.header_settings_rect(), x, y) {
+                    state.show_settings_menu();
                 }
             }
             return LRESULT(0);
@@ -2515,6 +2840,26 @@ unsafe extern "system" fn main_wnd_proc(
                             state.remove_pinned_app(idx);
                         }
                     }
+                    IDM_TOGGLE_TOPMOST => {
+                        let next = !state.config.always_on_top;
+                        state.set_always_on_top(next);
+                    }
+                    IDM_OPACITY_100 => state.set_opacity_percent(100),
+                    IDM_OPACITY_92 => state.set_opacity_percent(92),
+                    IDM_OPACITY_82 => state.set_opacity_percent(82),
+                    IDM_THUMB_90 => state.set_min_thumb_logical_h(90),
+                    IDM_THUMB_130 => state.set_min_thumb_logical_h(130),
+                    IDM_THUMB_180 => state.set_min_thumb_logical_h(180),
+                    IDM_TOGGLE_AUTOSTART => {
+                        let next = !registry::is_autostart_enabled();
+                        let _ = registry::set_autostart_enabled(next);
+                    }
+                    IDM_TOGGLE_EXPLORER_MENU => {
+                        let next = !registry::is_explorer_menu_enabled();
+                        let _ = registry::set_explorer_menu_enabled(next);
+                    }
+                    IDM_OPEN_CONFIG_DIR => state.open_config_folder(),
+                    IDM_RESET_DEFAULTS => state.reset_visual_defaults(),
                     IDM_EXIT => {
                         state.cleanup();
                         let _ = DestroyWindow(hwnd);
@@ -2588,7 +2933,7 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
         register(w!("DockView_AppsBar"), apps_wnd_proc, hand);
 
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED,
             w!("DockView_MainWindow"),
             w!("DockView"),
             WS_POPUP | WS_CLIPCHILDREN,
@@ -2709,6 +3054,7 @@ pub fn run(config: DockConfig) -> windows::core::Result<()> {
             wm_taskbar_created,
             close_btn_hovered: false,
             autohide_btn_hovered: false,
+            settings_btn_hovered: false,
             add_btn_hovered: false,
             splitter_hovered: false,
             splitter_dragging: false,

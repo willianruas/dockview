@@ -4,6 +4,7 @@ mod appbar;
 mod config;
 mod dwm;
 mod layout;
+mod registry;
 mod ui;
 mod window_enum;
 

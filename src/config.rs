@@ -10,6 +10,16 @@ pub const CONFIG_VERSION: u32 = 1;
 pub const DEFAULT_WIDTH_LOGICAL_PX: i32 = 260;
 pub const MIN_WIDTH_LOGICAL_PX: i32 = 180;
 pub const MAX_WIDTH_RATIO: f64 = 0.45;
+pub const DEFAULT_OPACITY_PERCENT: u8 = 100;
+pub const DEFAULT_MIN_THUMB_LOGICAL_H: i32 = 90;
+
+fn default_opacity_percent() -> u8 {
+    DEFAULT_OPACITY_PERCENT
+}
+
+fn default_min_thumb_logical_h() -> i32 {
+    DEFAULT_MIN_THUMB_LOGICAL_H
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +44,12 @@ pub struct DockConfig {
     #[serde(default)]
     pub auto_hide: bool,
     #[serde(default)]
+    pub always_on_top: bool,
+    #[serde(default = "default_opacity_percent")]
+    pub opacity_percent: u8,
+    #[serde(default = "default_min_thumb_logical_h")]
+    pub min_thumb_logical_h: i32,
+    #[serde(default)]
     pub pinned_apps: Vec<PinnedApp>,
 }
 
@@ -45,6 +61,9 @@ impl Default for DockConfig {
             width_logical_px: DEFAULT_WIDTH_LOGICAL_PX,
             monitor_device: None,
             auto_hide: false,
+            always_on_top: false,
+            opacity_percent: DEFAULT_OPACITY_PERCENT,
+            min_thumb_logical_h: DEFAULT_MIN_THUMB_LOGICAL_H,
             pinned_apps: Vec::new(),
         }
     }
@@ -80,6 +99,8 @@ pub fn load_config_from(path: &Path) -> DockConfig {
     if cfg.width_logical_px < MIN_WIDTH_LOGICAL_PX {
         cfg.width_logical_px = DEFAULT_WIDTH_LOGICAL_PX;
     }
+    cfg.opacity_percent = cfg.opacity_percent.clamp(60, 100);
+    cfg.min_thumb_logical_h = cfg.min_thumb_logical_h.clamp(60, 260);
     cfg
 }
 
@@ -168,6 +189,9 @@ mod tests {
             width_logical_px: 340,
             monitor_device: Some("\\\\.\\DISPLAY2".to_string()),
             auto_hide: true,
+            always_on_top: true,
+            opacity_percent: 92,
+            min_thumb_logical_h: 130,
             pinned_apps: vec![PinnedApp {
                 name: "Notepad".to_string(),
                 path: r"C:\Windows\System32\notepad.exe".to_string(),
@@ -221,6 +245,9 @@ mod tests {
         let cfg = load_config_from(&path);
         assert_eq!(cfg.width_logical_px, 280);
         assert!(!cfg.auto_hide);
+        assert!(!cfg.always_on_top);
+        assert_eq!(cfg.opacity_percent, 100);
+        assert_eq!(cfg.min_thumb_logical_h, 90);
         assert!(cfg.pinned_apps.is_empty());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
